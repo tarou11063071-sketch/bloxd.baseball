@@ -365,6 +365,22 @@ const Field = (function () {
 			)
 		}
 
+		const ls = lobbySteps()
+		for (let i = 0; i < ls.length; i++) steps.push(ls[i])
+
+		// 7) スコアボード枠（センター後方）
+		steps.push(function () {
+			buildScoreboard()
+		})
+
+		return steps
+	}
+
+	// ロビー（チームエリア・パッド）と練習エリアだけの生成プラン。
+	// 球場生成済みのワールドでもロビーのバージョンが古ければこれだけ自動で作り直す。
+	function lobbySteps() {
+		const o = origin
+		const steps = []
 		// 6c) ロビー（バックネット裏）
 		steps.push(function () {
 			const LB = CFG.LOBBY
@@ -409,12 +425,6 @@ const Field = (function () {
 		steps.push(function () {
 			if (typeof Minigames !== "undefined") Minigames.buildAreas({ rect: rect, block1: block1, origin: o })
 		})
-
-		// 7) スコアボード枠（センター後方）
-		steps.push(function () {
-			buildScoreboard()
-		})
-
 		return steps
 	}
 
@@ -669,10 +679,17 @@ const Field = (function () {
 		opsTotal = 0
 		opsDone = 0
 		lampCache = ""
-		if (!forceRebuild && built === originStr(origin)) {
+		const lobbyBuilt = U.call("getLobbyDbValue", [F.DB_KEY_LOBBY], null)
+		if (!forceRebuild && built === originStr(origin) && lobbyBuilt === originStr(origin)) {
 			state = "built"
 			plan = []
 			planIdx = 0
+		} else if (!forceRebuild && built === originStr(origin)) {
+			// 球場はそのまま、ロビーだけ新しいレイアウトで自動生成
+			state = "building"
+			plan = lobbySteps()
+			planIdx = 0
+			U.call("broadcastMessage", ["⚾ ロビーを自動生成しています…（赤/青チームエリア・ミニゲームのパッド）", { color: "#ffd84a" }])
 		} else {
 			state = "building"
 			plan = buildPlan()
@@ -735,7 +752,8 @@ const Field = (function () {
 			if (!remaining && planIdx >= plan.length) {
 				state = "built"
 				U.call("setLobbyDbValue", [F.DB_KEY_BUILT, originStr(origin)])
-				U.call("broadcastMessage", ["⚾ 球場が完成しました！ [B]キーで打席へ / [M]キーでマウンドへ", { color: "#7cff6b" }])
+				U.call("setLobbyDbValue", [F.DB_KEY_LOBBY, originStr(origin)])
+				U.call("broadcastMessage", ["⚾ 球場とロビーが完成しました！ ロビーの赤/青の羊毛エリアに入ると試合に参加 / パッドでミニゲーム・フリー打撃", { color: "#7cff6b" }])
 			} else if (t - lastAnnounce > 4000) {
 				lastAnnounce = t
 				const pct = opsTotal > 0 ? Math.floor((opsDone / opsTotal) * 100) : 0
@@ -759,6 +777,12 @@ const Field = (function () {
 		tick: tick,
 		onPlayerJoin: onPlayerJoin,
 		setOrigin: setOrigin,
+		rebuildLobby: function () {
+			if (!origin) return false
+			U.call("setLobbyDbValue", [F.DB_KEY_LOBBY, ""])
+			setOrigin(origin, false)
+			return true
+		},
 		getOrigin: function () {
 			return origin
 		},

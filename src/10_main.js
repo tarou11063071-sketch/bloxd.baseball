@@ -188,6 +188,14 @@ function BB_command(pid, raw) {
 			Field.setOrigin([Math.floor(p[0]), Math.floor(p[1]) - 1, Math.floor(p[2])], true)
 			return true
 		}
+		case "buildlobby": {
+			if (!BB_isOwner(pid)) {
+				UI.msg(pid, L(pid, "ワールドのオーナーだけが実行できます", "Only the world owner can do this"), "#ff9f9f")
+				return true
+			}
+			if (!Field.rebuildLobby()) UI.msg(pid, L(pid, "球場の位置が未設定です", "The stadium origin isn't set yet"), "#ff9f9f")
+			return true
+		}
 		case "bbgive": {
 			if (!BB_isOwner(pid)) return true
 			const pr = Profile.get(pid)
