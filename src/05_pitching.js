@@ -69,6 +69,7 @@ const Pitching = (function () {
 	}
 
 	function cpuChoose(batterId) {
+		if (Game.matchActive()) return Match.cpuPitchDef()
 		const mode = Game.cpuMode(batterId)
 		if (mode.indexOf("p:") === 0) {
 			const d = Pitches.get(mode.slice(2))
@@ -113,7 +114,8 @@ const Pitching = (function () {
 		windup = null
 		if (!Field.isReady()) return
 		const rp = Field.releasePoint(w.hand)
-		const traj = Pitches.buildTrajectory(w.def, { release: rp, target: w.target, hand: w.hand })
+		const def = Game.adjustPitch(w.def, w.pitcherId) // 能力(球速)・スタミナ切れ(球速/変化量↓)
+		const traj = Pitches.buildTrajectory(def, { release: rp, target: w.target, hand: w.hand })
 		const rec = Balls.spawn(rp, { trailColor: Pitches.color(w.def) })
 		if (!rec) {
 			scheduleNext(1000)
@@ -123,10 +125,12 @@ const Pitching = (function () {
 		live = {
 			rec: rec,
 			traj: traj,
-			def: w.def,
+			def: def,
 			releaseAt: t,
 			arriveAt: t + traj.Tms,
 			batterId: Game.batter(),
+			paId: Game.paId(),
+			match: Game.matchActive(),
 			pitcherId: w.pitcherId,
 			swung: false,
 			whiffText: null,
@@ -137,6 +141,7 @@ const Pitching = (function () {
 		rec.onDestroy.push(onBallDestroyed)
 		const S = CFG.SOUNDS.RELEASE
 		U.call("broadcastSound", [S[0], S[1], S[2], { playerIdOrPos: rp, maxHearDist: 60, refDistance: 8 }])
+		if (live.match) Match.onRelease(live)
 	}
 
 	function lateGrace(batterId) {
@@ -231,6 +236,10 @@ const Pitching = (function () {
 	}
 	function humanThrow(pid) {
 		if (pid !== human) return
+		if (Game.matchActive() && !Game.atBat()) {
+			U.flash(pid, "middleTextLower", L(pid, "打者を待っています…", "Waiting for the batter..."), 700)
+			return
+		}
 		if (!isIdle() || U.now() < nextPitchAt) {
 			U.flash(pid, "middleTextLower", L(pid, "まだ投げられません（前の投球の判定中）", "Not yet - previous pitch in play"), 700)
 			return
@@ -241,7 +250,7 @@ const Pitching = (function () {
 			return
 		}
 		const def = currentPitch(pid)
-		const sc = CFG.PITCH.CONTROL_SCATTER * Profile.condMult(pid, "CONTROL_MULT")
+		const sc = CFG.PITCH.CONTROL_SCATTER * Profile.condMult(pid, "CONTROL_MULT") * Profile.abilEff(pid, "control") * (Game.matchActive() ? Match.pitchMods().scatter : 1)
 		const target = [aimPoint[0] + U.rand(-sc, sc), aimPoint[1] + U.rand(-sc, sc), aimPoint[2]]
 		startWindup(def, target, pid, hand(pid), CFG.PITCH.HUMAN_WINDUP_MS)
 	}
@@ -258,7 +267,7 @@ const Pitching = (function () {
 		updateAim()
 		enforcePitcherSpot()
 		const b = Game.batter()
-		if (human === null && b !== null && Field.isReady() && isIdle() && t >= nextPitchAt) {
+		if (human === null && Game.atBat() && Field.isReady() && isIdle() && t >= nextPitchAt) {
 			const def = cpuChoose(b)
 			startWindup(def, chooseTarget(def, Game.cpuStrikeRate(b)), null, 1, CFG.PITCH.WINDUP_MS)
 		}

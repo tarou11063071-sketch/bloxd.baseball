@@ -112,7 +112,17 @@ const Minigames = (function () {
 			UI.msg(pid, title(g, pid) + L(pid, " は使用中です（", " is in use by ") + Game.name(areaUser[id]) + L(pid, "）", ""), "#ff9f9f")
 			return
 		}
-		Game.leaveRole(pid, true)
+		// 試合のメンバーは「打順待ち（攻撃中で打席・塁上にいない）」かカウントダウン中だけ遊べる
+		if (Match.memberOf(pid) || Match.isWaiting(pid)) {
+			if (g.field) {
+				UI.msg(pid, L(pid, "⚾ 試合中はスタジアムを使う練習はできません", "⚾ Stadium practice isn't available during a match"), "#ff9f9f")
+				return
+			}
+			if (!Match.canMinigame(pid)) {
+				UI.msg(pid, L(pid, "⚾ 今は試合の出番です（守備・打席・塁上）", "⚾ You're needed in the match right now"), "#ff9f9f")
+				return
+			}
+		} else Game.leaveRole(pid, true)
 		const sess = { pid: pid, g: g, score: 0, combo: 0, maxCombo: 0, meshes: [], balls: [], t0: U.now(), state: "init", data: {} }
 		if (g.field) {
 			const ok = Game.startFieldPractice(pid, g.id === "hrderby" ? { type: g.id, cpuMode: "hrderby", strikeRate: 0.97 } : { type: g.id, cpuMode: "random", strikeRate: 0.7 })
@@ -142,7 +152,7 @@ const Minigames = (function () {
 		if (sess.g.field) Game.endFieldPractice(pid)
 		else {
 			Game.restoreMove(pid)
-			UI.setRole(pid, "none")
+			UI.setRole(pid, Match.memberOf(pid) || Match.isWaiting(pid) ? "team" : "none")
 			if (!silent) Game.teleportLobby(pid)
 		}
 	}

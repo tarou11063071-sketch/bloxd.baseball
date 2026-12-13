@@ -1,7 +1,7 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-13T01:06:36.848Z
-// Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js
+// Built: 2026-12-13T01:32:59.208Z
+// Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
 
@@ -219,7 +219,7 @@ function L_each(fn) {
 // =====================================================================
 
 const CFG = {
-	VERSION: "Step1 v1.0.0",
+	VERSION: "Step2 v2.0.0",
 	DEBUG: false,
 
 	// ---------------- 球場 ----------------
@@ -279,6 +279,9 @@ const CFG = {
 			LOBBY_FLOOR: "Smooth Stone",
 			PAD_RED: "Red Concrete",
 			PAD_BLUE: "Blue Concrete",
+			PAD_RED_WOOL: "Red Wool", // 赤チームエリア
+			PAD_BLUE_WOOL: "Blue Wool", // 青チームエリア
+			PAD_BAT: "Orange Wool", // フリー打撃
 			PAD_STANDS: "Yellow Concrete",
 			PAD_PRACTICE: "Lime Concrete",
 			AREA_FLOOR: "Grass Block",
@@ -374,14 +377,14 @@ const CFG = {
 	// ---------------- 守備（簡易判定） ----------------
 	FIELDERS: [
 		// angle: センター方向0°、+ がレフト側。dist: ホームからの距離
-		{ name: "投手", en: "pitcher", angle: 0, dist: 18, infield: true },
-		{ name: "一塁手", en: "1B", angle: -38, dist: 30, infield: true },
-		{ name: "二塁手", en: "2B", angle: -15, dist: 44, infield: true },
-		{ name: "遊撃手", en: "SS", angle: 15, dist: 44, infield: true },
-		{ name: "三塁手", en: "3B", angle: 38, dist: 30, infield: true },
-		{ name: "左翼手", en: "LF", angle: 29, dist: 88, infield: false },
-		{ name: "中堅手", en: "CF", angle: 0, dist: 100, infield: false },
-		{ name: "右翼手", en: "RF", angle: -29, dist: 88, infield: false },
+		{ pos: "P", name: "投手", en: "pitcher", angle: 0, dist: 18, infield: true },
+		{ pos: "1B", name: "一塁手", en: "1B", angle: -38, dist: 30, infield: true },
+		{ pos: "2B", name: "二塁手", en: "2B", angle: -15, dist: 44, infield: true },
+		{ pos: "SS", name: "遊撃手", en: "SS", angle: 15, dist: 44, infield: true },
+		{ pos: "3B", name: "三塁手", en: "3B", angle: 38, dist: 30, infield: true },
+		{ pos: "LF", name: "左翼手", en: "LF", angle: 29, dist: 88, infield: false },
+		{ pos: "CF", name: "中堅手", en: "CF", angle: 0, dist: 100, infield: false },
+		{ pos: "RF", name: "右翼手", en: "RF", angle: -29, dist: 88, infield: false },
 	],
 	FIELDER_SPEED: 7.0, // 野手の走る速さ（m/秒）
 	FIELDER_REACT: 0.5, // 反応時間（秒）
@@ -408,8 +411,10 @@ const CFG = {
 	},
 
 	// ---------------- 操作ボタン ----------------
+	// [B] は「オプション（希望ポジション・守備モード・NPC難易度・言語）/ 能力 / 球種」専用。
+	// 試合参加・ミニゲーム・観戦・フリー打撃はロビーのエリア/パッドから。
 	KEYS: {
-		BAT: "KeyB",
+		OPTIONS: "KeyB",
 		PITCH: "KeyM",
 		LAB: "KeyL",
 		LEAVE: "KeyX",
@@ -418,8 +423,56 @@ const CFG = {
 		PREV: "ArrowLeft",
 		NEXT: "ArrowRight",
 		CPU_MODE: "KeyC",
-		MENU: "KeyN",
 		LANG: "KeyJ",
+		STEAL: "KeyG", // 走者: 盗塁する
+		NO_STEAL: "KeyV", // 走者: 盗塁しない
+	},
+
+	// ---------------- 本格試合（チーム戦） ----------------
+	MATCH: {
+		COUNTDOWN_MS: 15000, // チームエリアに入ってから試合開始まで
+		INNINGS: 5, // 5回固定
+		COLD_FROM: 3, // 3回終了以降
+		COLD_DIFF: 10, // 10点差でコールド
+		LAST_INNING: 7, // 延長タイブレークは最大7回まで（以降は引き分け）
+		MAX_HUMANS: 9, // 1チームの人間の上限（足りない枠はNPC）
+		MIN_LINEUP: 4, // 打順の最低人数（プレイヤー＋補充NPC）
+		PA_GAP_MS: 1300, // 打席終了→次の打者
+		CHANGE_MS: 2600, // 攻守交代の間
+		ON_DECK_WARN: 2, // 打順があと何人で「もうすぐ打順」連絡
+		// 投手スタミナ
+		STAMINA_PER_PITCH: 1.6, // 1球あたりの消費（球速が速いほど少し多い）
+		STAMINA_LOW: 0.4, // この割合を下回ると能力が低下し始める
+		STAMINA_SWAP: 0.25, // 人間の投手候補が他にいれば、この割合以下で自動交代
+		NPC_RELIEF: 0.1, // NPC投手はこの割合以下でリリーフに交代
+		TIRED_SPEED: -14, // スタミナ0での球速低下(km/h)
+		TIRED_BREAK: 0.45, // スタミナ0での変化量 低下率
+		TIRED_SCATTER: 3.0, // スタミナ0での制球ブレ 倍率
+		// 守備
+		FINE_WINDOW_MS: 1100, // 守備モードA: ファインプレーのクリック受付時間
+		FINE_MARGIN_FLY: 7, // あと何mで届かなかった打球をファインプレー対象にするか
+		FINE_MARGIN_GROUND: 4,
+		PICKUP_R: 1.8, // 守備モードB: 打球に触れたら捕球
+		PICKUP_H: 2.7,
+		HOLD_MAX_MS: 3200, // 守備モードB: 人間の捕球を待つ最大時間
+		AUTO_THROW_MS: 1500, // 捕球後この時間クリックが無ければ自動送球
+		THROW_SPEED: 32, // 送球の速さ(m/秒)
+		STEAL_BASE: 0.62, // 盗塁成功率の基本値（走力で上下）
+		// 報酬 [XP, コイン]
+		REWARD: {
+			WIN: [220, 160],
+			DRAW: [140, 100],
+			LOSS: [80, 50],
+			H: [12, 10],
+			HR: [40, 30],
+			RBI: [10, 8],
+			R: [5, 4],
+			K: [10, 8],
+			SB: [15, 12],
+			FINE: [25, 20],
+			OUT: [2, 1], // 投手・野手として取ったアウト
+		},
+		AP: { WIN: 3, DRAW: 2, LOSS: 1 }, // 能力ポイント
 	},
 
 	// ---------------- ロビー・観戦・チーム ----------------
@@ -561,23 +614,39 @@ const Field = (function () {
 		return [m[0], m[1], m[2] + 0.3]
 	}
 	function lobbySpot() {
-		return [hx(), gt(), hz() + CFG.LOBBY.Z]
+		return [hx(), gt(), hz() + CFG.LOBBY.Z + 2]
 	}
-	// ロビーのパッド（ホーム基準の相対座標、3x3）
+	// 塁の位置（0=一塁 1=二塁 2=三塁）
+	function basePos(i) {
+		const D = Math.round(F.BASE_DIST / Math.SQRT2)
+		const b = [
+			[-D, D],
+			[0, 2 * D],
+			[D, D],
+		][i]
+		return [origin[0] + b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
+	}
+	// 攻撃中のベンチ（三塁側=+1 / 一塁側=-1）
+	function bench(side) {
+		return [hx() + (side || 1) * 17, gt(), hz() - 9]
+	}
+	// ロビーのエリア/パッド（ホーム基準の相対座標）。r = 半径（r=1 → 3x3、r=3 → 7x7）
+	//  手前の列: 赤チームエリア(赤い羊毛) ・ 観戦席 ・ フリー打撃 ・ 言語 ・ 青チームエリア(青い羊毛)
+	//  奥の列  : 7種の練習ミニゲーム
 	const PADS = [
-		{ id: "red", dx: -12, dz: -6, block: "PAD_RED" },
-		{ id: "blue", dx: -6, dz: -6, block: "PAD_BLUE" },
-		{ id: "stands", dx: 0, dz: -6, block: "PAD_STANDS" },
-		{ id: "menu", dx: 6, dz: -6, block: "PAD_PRACTICE" },
-		{ id: "lang", dx: 12, dz: -6, block: "BOARD_TEXT" },
+		{ id: "red", dx: -15, dz: -5, r: 3, block: "PAD_RED_WOOL" },
+		{ id: "blue", dx: 15, dz: -5, r: 3, block: "PAD_BLUE_WOOL" },
+		{ id: "stands", dx: -6, dz: -6, r: 1, block: "PAD_STANDS" },
+		{ id: "bat", dx: 0, dz: -6, r: 1, block: "PAD_BAT" },
+		{ id: "lang", dx: 6, dz: -6, r: 1, block: "BOARD_TEXT" },
 	]
 	function pads() {
 		const out = []
 		const mg = typeof Minigames !== "undefined" ? Minigames.list() : []
 		for (let i = 0; i < PADS.length; i++) out.push(PADS[i])
-		for (let j = 0; j < mg.length; j++) out.push({ id: "mg:" + mg[j].id, dx: -18 + j * 6, dz: 5, block: "PAD_PRACTICE" })
+		for (let j = 0; j < mg.length; j++) out.push({ id: "mg:" + mg[j].id, dx: -18 + j * 6, dz: 6, r: 1, block: "PAD_PRACTICE" })
 		return out.map(function (p) {
-			return { id: p.id, block: p.block, x: hx() + p.dx, z: hz() + CFG.LOBBY.Z + p.dz }
+			return { id: p.id, block: p.block, r: p.r, x: hx() + p.dx, z: hz() + CFG.LOBBY.Z + p.dz }
 		})
 	}
 	function bbox() {
@@ -825,7 +894,29 @@ const Field = (function () {
 			for (let i = 0; i < ps.length; i++) {
 				const px = Math.floor(ps[i].x),
 					pz = Math.floor(ps[i].z)
-				rect(px - 1, o[1], pz - 1, px + 1, o[1], pz + 1, B[ps[i].block])
+				const r = ps[i].r
+				rect(px - r, o[1], pz - r, px + r, o[1], pz + r, B[ps[i].block])
+				if (r >= 3) {
+					// チームエリア：白い縁取り＋奥に羊毛の看板（RED / BLUE の文字）
+					const wool = B[ps[i].block]
+					rect(px - r - 1, o[1], pz - r - 1, px + r + 1, o[1], pz - r - 1, B.LINE)
+					rect(px - r - 1, o[1], pz + r + 1, px + r + 1, o[1], pz + r + 1, B.LINE)
+					rect(px - r - 1, o[1], pz - r - 1, px - r - 1, o[1], pz + r + 1, B.LINE)
+					rect(px + r + 1, o[1], pz - r - 1, px + r + 1, o[1], pz + r + 1, B.LINE)
+					const wz = pz - r - 2
+					const word = ps[i].id === "red" ? "RED" : "BLUE"
+					const w = word.length * 4 - 1
+					const hw = Math.max(r + 1, Math.ceil(w / 2) + 1)
+					rect(px - hw, o[1] + 1, wz, px + hw, o[1] + 7, wz, wool)
+					for (let c = 0; c < word.length; c++) {
+						const g = FONT[word[c]]
+						for (let rr = 0; rr < 5; rr++)
+							for (let cc = 0; cc < 3; cc++) {
+								// ロビー中心(+Z側)から -Z を向いて見ると右が +X
+								if (g[rr][cc] === "1") block1(px - Math.floor(w / 2) + (c * 4 + cc), o[1] + 6 - rr, wz + 1, B.LINE)
+							}
+					}
+				}
 			}
 		})
 
@@ -852,6 +943,22 @@ const Field = (function () {
 		A: ["010", "101", "111", "101", "101"],
 		S: ["111", "100", "111", "001", "111"],
 		E: ["111", "100", "110", "100", "111"],
+		R: ["110", "101", "110", "101", "101"],
+		U: ["101", "101", "101", "101", "111"],
+		I: ["111", "010", "010", "010", "111"],
+		N: ["101", "111", "111", "111", "101"],
+		T: ["111", "010", "010", "010", "010"],
+		P: ["110", "101", "110", "100", "100"],
+		0: ["111", "101", "101", "101", "111"],
+		1: ["010", "110", "010", "010", "111"],
+		2: ["111", "001", "111", "100", "111"],
+		3: ["111", "001", "111", "001", "111"],
+		4: ["101", "101", "111", "001", "001"],
+		5: ["111", "100", "111", "001", "111"],
+		6: ["111", "100", "111", "101", "111"],
+		7: ["111", "001", "010", "010", "010"],
+		8: ["111", "101", "111", "101", "111"],
+		9: ["111", "101", "111", "001", "111"],
 		" ": ["000", "000", "000", "000", "000"],
 	}
 	const BOARD_W = 65
@@ -919,6 +1026,44 @@ const Field = (function () {
 				U.call("setBlockRect", [[p1[0], p1[1], z], [p2[0], p2[1], z], j < vals[k][0] ? vals[k][1] : B.LAMP_OFF])
 			}
 		}
+	}
+
+	// スコア表示（RED nn / BLU nn / INN n + T/B）。変化した時だけ描き直す
+	let scoreCache = ""
+	function setScoreboard(red, blue, inning, top) {
+		if (!origin || state !== "built") return
+		const sig = red + "," + blue + "," + inning + "," + top
+		if (sig === scoreCache) return
+		const z = boardZ()
+		const p = boardXY(39, 10)
+		if (!U.call("isBlockInLoadedChunk", [p[0], p[1], z], false)) return
+		scoreCache = sig
+		const two = function (n) {
+			n = Math.max(0, Math.min(99, n))
+			return (n < 10 ? " " : "") + n
+		}
+		const rows = [
+			["RED " + two(red), 10],
+			["BLU " + two(blue), 17],
+			["INN " + Math.min(9, inning) + (top ? "T" : "B"), 24],
+		]
+		const ops = []
+		for (let i = 0; i < rows.length; i++) {
+			const a = boardXY(39, rows[i][1]),
+				b = boardXY(61, rows[i][1] + 4)
+			U.call("setBlockRect", [[a[0], a[1], z], [b[0], b[1], z], B.BOARD])
+			const text = rows[i][0]
+			for (let k = 0; k < text.length; k++) {
+				const g = FONT[text[k]] || FONT[" "]
+				for (let r = 0; r < 5; r++)
+					for (let c = 0; c < 3; c++) {
+						if (g[r][c] !== "1") continue
+						const q = boardXY(39 + k * 4 + c, rows[i][1] + r)
+						ops.push([q[0], q[1], z])
+					}
+			}
+		}
+		for (let j = 0; j < ops.length; j++) U.call("setBlock", [ops[j][0], ops[j][1], ops[j][2], B.BOARD_TEXT])
 	}
 
 	// ---------------- メッシュ（ゾーン枠・ホームベース・投手板・CPU投手） ----------------
@@ -1152,6 +1297,9 @@ const Field = (function () {
 		onDeck: onDeck,
 		standsSpot: standsSpot,
 		pads: pads,
+		basePos: basePos,
+		bench: bench,
+		setScoreboard: setScoreboard,
 		pitcherStand: pitcherStand,
 		lobbySpot: lobbySpot,
 		bbox: bbox,
@@ -1583,6 +1731,19 @@ const Pitches = (function () {
 		return L(pid, "元:", "Base: ") + nameOf(get(s.base), pid) + " " + s.speed + "km/h " + L(pid, "変化量Lv", "Break Lv") + s.lv + L(pid, " キレ", " Bite ") + s.kire + L(pid, " 重さ", " Weight ") + s.weight + L(pid, " 揺れ", " Wobble ") + s.wobble
 	}
 
+	// 能力・スタミナによる補正（球速 +km/h、変化量の倍率）。元の定義は書き換えない。
+	function adjust(def, speedAdd, breakMult) {
+		if (!speedAdd && (breakMult === undefined || breakMult === 1)) return def
+		const m = breakMult === undefined ? 1 : breakMult
+		const out = Object.assign({}, def)
+		out.speed = Math.round(U.clamp(def.speed + (speedAdd || 0), 55, 170))
+		out.h = def.h * m
+		out.v = def.v > 0 ? def.v * m : def.v * m
+		if (def.wob) out.wob = def.wob * m
+		out.tired = m < 0.95
+		return out
+	}
+
 	// ---------------- 軌道 ----------------
 	// opts: { release:[x,y,z], target:[x,y,z], hand:+1/-1 }
 	function buildTrajectory(def, opts) {
@@ -1686,6 +1847,7 @@ const Pitches = (function () {
 		customFromPreset: customFromPreset,
 		describeCustom: describeCustom,
 		buildTrajectory: buildTrajectory,
+		adjust: adjust,
 		pointAt: pointAt,
 		progressAt: progressAt,
 		timeForProgress: timeForProgress,
@@ -1765,6 +1927,7 @@ const Pitching = (function () {
 	}
 
 	function cpuChoose(batterId) {
+		if (Game.matchActive()) return Match.cpuPitchDef()
 		const mode = Game.cpuMode(batterId)
 		if (mode.indexOf("p:") === 0) {
 			const d = Pitches.get(mode.slice(2))
@@ -1809,7 +1972,8 @@ const Pitching = (function () {
 		windup = null
 		if (!Field.isReady()) return
 		const rp = Field.releasePoint(w.hand)
-		const traj = Pitches.buildTrajectory(w.def, { release: rp, target: w.target, hand: w.hand })
+		const def = Game.adjustPitch(w.def, w.pitcherId) // 能力(球速)・スタミナ切れ(球速/変化量↓)
+		const traj = Pitches.buildTrajectory(def, { release: rp, target: w.target, hand: w.hand })
 		const rec = Balls.spawn(rp, { trailColor: Pitches.color(w.def) })
 		if (!rec) {
 			scheduleNext(1000)
@@ -1819,10 +1983,12 @@ const Pitching = (function () {
 		live = {
 			rec: rec,
 			traj: traj,
-			def: w.def,
+			def: def,
 			releaseAt: t,
 			arriveAt: t + traj.Tms,
 			batterId: Game.batter(),
+			paId: Game.paId(),
+			match: Game.matchActive(),
 			pitcherId: w.pitcherId,
 			swung: false,
 			whiffText: null,
@@ -1833,6 +1999,7 @@ const Pitching = (function () {
 		rec.onDestroy.push(onBallDestroyed)
 		const S = CFG.SOUNDS.RELEASE
 		U.call("broadcastSound", [S[0], S[1], S[2], { playerIdOrPos: rp, maxHearDist: 60, refDistance: 8 }])
+		if (live.match) Match.onRelease(live)
 	}
 
 	function lateGrace(batterId) {
@@ -1927,6 +2094,10 @@ const Pitching = (function () {
 	}
 	function humanThrow(pid) {
 		if (pid !== human) return
+		if (Game.matchActive() && !Game.atBat()) {
+			U.flash(pid, "middleTextLower", L(pid, "打者を待っています…", "Waiting for the batter..."), 700)
+			return
+		}
 		if (!isIdle() || U.now() < nextPitchAt) {
 			U.flash(pid, "middleTextLower", L(pid, "まだ投げられません（前の投球の判定中）", "Not yet - previous pitch in play"), 700)
 			return
@@ -1937,7 +2108,7 @@ const Pitching = (function () {
 			return
 		}
 		const def = currentPitch(pid)
-		const sc = CFG.PITCH.CONTROL_SCATTER * Profile.condMult(pid, "CONTROL_MULT")
+		const sc = CFG.PITCH.CONTROL_SCATTER * Profile.condMult(pid, "CONTROL_MULT") * Profile.abilEff(pid, "control") * (Game.matchActive() ? Match.pitchMods().scatter : 1)
 		const target = [aimPoint[0] + U.rand(-sc, sc), aimPoint[1] + U.rand(-sc, sc), aimPoint[2]]
 		startWindup(def, target, pid, hand(pid), CFG.PITCH.HUMAN_WINDUP_MS)
 	}
@@ -1954,7 +2125,7 @@ const Pitching = (function () {
 		updateAim()
 		enforcePitcherSpot()
 		const b = Game.batter()
-		if (human === null && b !== null && Field.isReady() && isIdle() && t >= nextPitchAt) {
+		if (human === null && Game.atBat() && Field.isReady() && isIdle() && t >= nextPitchAt) {
 			const def = cpuChoose(b)
 			startWindup(def, chooseTarget(def, Game.cpuStrikeRate(b)), null, 1, CFG.PITCH.WINDUP_MS)
 		}
@@ -2042,11 +2213,17 @@ const Batting = (function () {
 		const id = U.call("attemptCreateMeshEntity", ["Box", { width: w, height: h, depth: d, diffuseColor: col, emissiveColor: col, meshOffset: [0, 0, 0], hideDist: 60 }, ""], null)
 		return id === undefined ? null : id
 	}
+	// ミートカーソルの大きさ（能力「ミート」で変わる）
+	function cdim(pid) {
+		const m = pid ? Profile.abilEff(pid, "contact") : 1
+		return { w: C.CURSOR_W * m, h: C.CURSOR_H * m }
+	}
 	function createCursor() {
 		deleteCursor()
 		const T = 0.025
-		const W = C.CURSOR_W,
-			H = C.CURSOR_H
+		const cd = cdim(batter)
+		const W = cd.w,
+			H = cd.h
 		const k = C.POWER_CURSOR_SCALE
 		const Y = [255, 225, 40],
 			O = [255, 120, 30]
@@ -2063,8 +2240,9 @@ const Batting = (function () {
 		const sig = Math.round(x * 200) + "," + Math.round(y * 200)
 		if (sig === lastCursorSig) return
 		lastCursorSig = sig
-		const W = C.CURSOR_W / 2,
-			H = C.CURSOR_H / 2
+		const cd = cdim(batter)
+		const W = cd.w / 2,
+			H = cd.h / 2
 		const k = C.POWER_CURSOR_SCALE
 		const off = [
 			[0, H],
@@ -2176,8 +2354,9 @@ const Batting = (function () {
 		}
 		const a = live.traj.arrive
 		const k = power ? C.POWER_CURSOR_SCALE : 1
-		const hw = (C.CURSOR_W / 2) * k + CFG.BALL.SIZE * 0.3
-		const hh = (C.CURSOR_H / 2) * k + CFG.BALL.SIZE * 0.3
+		const cd = cdim(pid)
+		const hw = (cd.w / 2) * k + CFG.BALL.SIZE * 0.3
+		const hh = (cd.h / 2) * k + CFG.BALL.SIZE * 0.3
 		const dxn = (a[0] - cursor.x) / hw
 		const dyn = (a[1] - cursor.y) / hh // + = ボールがカーソルより上（カーソルが下）→ フライ
 		if (Math.abs(dxn) > 1 || Math.abs(dyn) > 1) {
@@ -2188,6 +2367,13 @@ const Batting = (function () {
 		const r = Math.sqrt(dxn * dxn + dyn * dyn)
 		const core = r <= C.CORE_R && Math.abs(e) <= C.JUST_MS * 1.5
 		launch(Pitching.takeLive(), { e: e, dxn: dxn, dyn: dyn, r: r, core: core, power: power, timingText: timingText })
+	}
+	// NPC 打者のスイング（Match が投球の到達時刻に呼ぶ）。h=null は空振り
+	function npcSwing(h) {
+		const live = Pitching.getLive()
+		if (!live || live.swung || live.resolved || live.batterId !== null) return
+		live.swung = true
+		if (h) launch(Pitching.takeLive(), h)
 	}
 
 	// ---------------- 打球 ----------------
@@ -2209,6 +2395,7 @@ const Batting = (function () {
 		if (h.core) v *= C.CORE_BONUS
 		if (def.weight) v *= 1 - def.weight * 0.025 // 重い球は飛ばない
 		v *= Profile.condMult(pid, "BAT_MULT") // 調子
+		v *= pid ? Profile.abilEff(pid, "power") : h.vMult || 1 // 能力「パワー」
 		let la = 20 + 40 * h.dyn + U.rand(-4, 4)
 		if (h.core) la = U.rand(23, 33)
 		la = U.clamp(la, -20, 75)
@@ -2242,6 +2429,9 @@ const Batting = (function () {
 			result: null,
 			bounces: 0,
 			killAt: 0,
+			paId: live.paId,
+			match: !!live.match,
+			hold: false, // 人間の守備（ファインプレー/捕球待ち）で結果を保留中
 		}
 		Balls.move(rec, a)
 		rec.update = battedUpdate
@@ -2258,9 +2448,9 @@ const Batting = (function () {
 		const pos = { playerIdOrPos: a, maxHearDist: 80, refDistance: 12 }
 		U.call("broadcastSound", [HS[0], HS[1], HS[2] * (h.core ? 1.1 : 1), pos])
 		if (q > 0.45) U.call("broadcastSound", [HR[0], HR[1] * q, HR[2], pos])
-		if (h.core) U.call("shakePlayerCamera", [pid, 0.25, 180])
-		U.flash(pid, "middleTextLower", (h.core ? L(pid, "芯でとらえた！ ", "Sweet spot! ") : "") + L(pid, "打球速度 ", "Exit velo ") + Math.round(v * 3.6) + "km/h  " + h.timingText + (h.power ? L(pid, "（強振）", " (power)") : ""), 1400)
-		if (C.HIT_CAMERA && v >= C.HIT_CAMERA_MIN_SPEED && la > 5 && !tip) startCamera(pid, rec.id)
+		if (pid && h.core) U.call("shakePlayerCamera", [pid, 0.25, 180])
+		if (pid) U.flash(pid, "middleTextLower", (h.core ? L(pid, "芯でとらえた！ ", "Sweet spot! ") : "") + L(pid, "打球速度 ", "Exit velo ") + Math.round(v * 3.6) + "km/h  " + h.timingText + (h.power ? L(pid, "（強振）", " (power)") : ""), 1400)
+		if (pid && C.HIT_CAMERA && v >= C.HIT_CAMERA_MIN_SPEED && la > 5 && !tip) startCamera(pid, rec.id)
 		if (tip) finish({ kind: "foul", label: L(pid, "ファウルチップ", "Foul tip") })
 	}
 
@@ -2302,19 +2492,27 @@ const Batting = (function () {
 				p[2] = rec.pos[2]
 			}
 		}
+		// 人間の野手（守備モードB）の捕球チェック
+		if (s.match && !s.result && !s.passedFence) {
+			const c = Match.flightCheck(s, p, t)
+			if (c) finishFor(s, c)
+		}
 		// 地面
 		if (p[1] <= gt + r && !s.passedFence) {
 			p[1] = gt + r
 			if (!s.landed) {
 				s.landed = true
-				finish(judgeLanding(p, s, t))
+				s.landAt = t
+				let res = judgeLanding(p, s, t)
+				if (s.match && !s.result) res = Match.filterLanding(s, p, t, res) // null = 人間の守備待ち
+				if (res) finish(res)
 			}
 			s.bounces++
 			s.vel[1] = Math.abs(s.vel[1]) * C.BOUNCE
 			s.vel[0] *= C.ROLL_FRICTION
 			s.vel[2] *= C.ROLL_FRICTION
 			if (s.bounces >= 3 || U.len(s.vel) < 2) {
-				if (!s.killAt) s.killAt = t + 250
+				if (!s.killAt && !s.hold) s.killAt = t + 250
 			}
 		}
 		// バックネットより後ろ / 場外へ落下
@@ -2326,7 +2524,7 @@ const Batting = (function () {
 		Balls.move(rec, p)
 		Balls.trail(rec, s.passedFence ? [255, 215, 0] : [255, 255, 255], 4, 0.35)
 		// 結果が出たらテンポよく片付ける
-		if (s.result && !s.killAt) s.killAt = s.result.kind === "hr" ? t + 2200 : t + 1000
+		if (s.result && !s.killAt && !s.hold) s.killAt = s.result.kind === "hr" ? t + 2200 : t + 1000
 		if (s.killAt && t >= s.killAt) Balls.destroy(rec, s.result && s.result.kind === "hr" ? "homerun" : "landed")
 	}
 
@@ -2346,21 +2544,29 @@ const Batting = (function () {
 		if (Math.abs(pol.th) > 45) return { kind: "foul", label: L(pid, "ファウル", "Foul ball"), distM: distM }
 		const v = s.v
 		const fs = CFG.FIELDERS
+		// 試合中は守備側の野手の能力・人間の守備モードを反映（モードBの人間は自動判定しない）
+		const mods = []
+		for (let i = 0; i < fs.length; i++) mods.push(s.match ? Match.fielderMod(i) : { skip: false, mult: 1 })
 		if (s.launch < 10) {
 			// ゴロ：打球の進路に内野手がいればアウト
 			if (v < 20 && Math.random() < 0.8) return { kind: "out", label: L(pid, "ボテボテのゴロ…アウト", "Weak grounder... out"), distM: distM }
-			const reach = CFG.GROUNDER_REACH[0] + CFG.GROUNDER_REACH[1] / Math.max(10, v)
+			const reach0 = CFG.GROUNDER_REACH[0] + CFG.GROUNDER_REACH[1] / Math.max(10, v)
 			let best = null
+			let near = null
 			for (let i = 0; i < fs.length; i++) {
-				if (!fs[i].infield) continue
+				if (!fs[i].infield || mods[i].skip) continue
 				const d = Math.abs(s.spray - fs[i].angle)
 				if (d > 60) continue
 				const lateral = fs[i].dist * Math.sin(U.deg2rad(d))
-				if (lateral <= reach && (!best || lateral < best.l)) best = { f: fs[i], l: lateral }
+				const m = lateral - reach0 * mods[i].mult
+				if (!near || m < near.m) near = { i: i, m: m }
+				if (m <= 0 && (!best || lateral < best.l)) best = { f: fs[i], l: lateral, i: i }
 			}
-			if (best) return { kind: "out", label: L(pid, best.f.name + "ゴロ アウト", "Grounder to " + best.f.en + ", out"), distM: distM }
-			if (v > 42 && Math.abs(s.spray) > 37) return { kind: "double", label: L(pid, "線際を破るツーベース！", "Down the line! Double!"), bases: 2, distM: distM }
-			return { kind: "single", label: L(pid, "ゴロで抜けた！ヒット！", "Ground ball through! Single!"), bases: 1, distM: distM }
+			if (best) return { kind: "out", label: L(pid, best.f.name + "ゴロ アウト", "Grounder to " + best.f.en + ", out"), distM: distM, fi: best.i, ground: true }
+			const nf = near ? near.i : -1
+			const nm = near ? near.m : 99
+			if (v > 42 && Math.abs(s.spray) > 37) return { kind: "double", label: L(pid, "線際を破るツーベース！", "Down the line! Double!"), bases: 2, distM: distM, fi: nf, margin: nm, ground: true }
+			return { kind: "single", label: L(pid, "ゴロで抜けた！ヒット！", "Ground ball through! Single!"), bases: 1, distM: distM, fi: nf, margin: nm, ground: true }
 		}
 		// フライ・ライナー：落下点に間に合う野手がいればアウト
 		const hang = (t - s.launchAt) / 1000
@@ -2368,20 +2574,23 @@ const Batting = (function () {
 			lz = p[2] - Field.home()[2]
 		let best = null
 		for (let i = 0; i < fs.length; i++) {
+			if (mods[i].skip) continue
 			const fp = fielderPos(fs[i])
 			const d = Math.sqrt((fp[0] - lx) * (fp[0] - lx) + (fp[1] - lz) * (fp[1] - lz))
-			const margin = d - (CFG.FIELDER_REACH + CFG.FIELDER_SPEED * Math.max(0, hang - CFG.FIELDER_REACT))
-			if (!best || margin < best.m) best = { f: fs[i], m: margin }
+			const margin = d - (CFG.FIELDER_REACH + CFG.FIELDER_SPEED * mods[i].mult * Math.max(0, hang - CFG.FIELDER_REACT))
+			if (!best || margin < best.m) best = { f: fs[i], m: margin, i: i }
 		}
 		if (best && best.m <= 0) {
 			const kj = s.launch > 50 ? "ポップフライ" : s.launch > 22 ? "フライ" : "ライナー"
 			const ke = s.launch > 50 ? "Pop-up" : s.launch > 22 ? "Fly ball" : "Line drive"
-			return { kind: "out", label: L(pid, best.f.name + "への" + kj + " アウト", ke + " to " + best.f.en + ", out"), distM: distM }
+			return { kind: "out", label: L(pid, best.f.name + "への" + kj + " アウト", ke + " to " + best.f.en + ", out"), distM: distM, fi: best.i, fly: true }
 		}
-		if (pol.r < HD.BLOOP) return { kind: "single", label: L(pid, "ポテンヒット！", "Bloop single!"), bases: 1, distM: distM }
-		if (pol.r > HD.TRIPLE && Math.abs(pol.th) > 15) return { kind: "triple", label: L(pid, "スリーベースヒット！！", "Triple!!"), bases: 3, distM: distM }
-		if (pol.r >= HD.DOUBLE || (best && best.m > HD.GAP)) return { kind: "double", label: L(pid, "ツーベースヒット！", "Double!"), bases: 2, distM: distM }
-		return { kind: "single", label: L(pid, "クリーンヒット！", "Clean single!"), bases: 1, distM: distM }
+		const fi = best ? best.i : -1
+		const fm = best ? best.m : 99
+		if (pol.r < HD.BLOOP) return { kind: "single", label: L(pid, "ポテンヒット！", "Bloop single!"), bases: 1, distM: distM, fi: fi, margin: fm }
+		if (pol.r > HD.TRIPLE && Math.abs(pol.th) > 15) return { kind: "triple", label: L(pid, "スリーベースヒット！！", "Triple!!"), bases: 3, distM: distM, fi: fi, margin: fm }
+		if (pol.r >= HD.DOUBLE || (best && best.m > HD.GAP)) return { kind: "double", label: L(pid, "ツーベースヒット！", "Double!"), bases: 2, distM: distM, fi: fi, margin: fm }
+		return { kind: "single", label: L(pid, "クリーンヒット！", "Clean single!"), bases: 1, distM: distM, fi: fi, margin: fm }
 	}
 
 	// 重力 + 空気抵抗（加速度 = -k|v|v）
@@ -2440,9 +2649,13 @@ const Batting = (function () {
 	}
 
 	function finish(res) {
-		const s = active
-		if (!s || s.result) return
+		finishFor(active, res)
+	}
+	// 保留していた打球の結果を確定（ボールが消えた後でも呼べる）
+	function finishFor(s, res) {
+		if (!s || s.result || !res) return
 		s.result = res
+		s.hold = false
 		Game.onBattedResult(s, res)
 	}
 
@@ -2457,6 +2670,11 @@ const Batting = (function () {
 		enter: enter,
 		exit: exit,
 		swing: swing,
+		npcSwing: npcSwing,
+		finishFor: finishFor,
+		activeBall: function () {
+			return active
+		},
 		hasActiveBall: hasActiveBall,
 		stepPhysics: stepPhysics,
 		projectLanding: projectLanding,
@@ -2491,6 +2709,11 @@ const Profile = (function () {
 	const MAX_LOADOUT = 12
 	const START = { xp: 100, coin: 300, owned: ["straight", "slider", "fork"] }
 	const P = {}
+	const POS_KEYS = ["auto", "P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"]
+	const ABIL_MAX = 7
+	const ABIL_KEYS = ["contact", "power", "speed", "velo", "control", "stamina"]
+	const ABIL_LETTER = "GFEDCBAS"
+	const AP_COIN = 250 // コインで能力ポイントを買うときの値段
 
 	function blank() {
 		const slots = []
@@ -2501,7 +2724,14 @@ const Profile = (function () {
 			owned: START.owned.slice(),
 			loadout: START.owned.slice(),
 			customs: slots,
-			stats: { ab: 0, h: 0, hr: 0, bb: 0, k: 0, best: 0, pk: 0, pout: 0 },
+			stats: { ab: 0, h: 0, hr: 0, bb: 0, k: 0, best: 0, pk: 0, pout: 0, rbi: 0, sb: 0, fine: 0, w: 0, l: 0, d: 0, games: 0 },
+			// オプション（[B]キー）
+			pos: "auto", // 希望ポジション auto | P | C | 1B | 2B | 3B | SS | LF | CF | RF
+			fmode: "A", // 守備操作モード A=半自動+ファインプレークリック / B=自分で走って捕球&送球
+			npcLv: 2, // NPC難易度（1人プレイ時）1初級 2中級 3上級 4最強
+			// 能力（0=G … 7=S）と能力ポイント
+			abil: { contact: 2, power: 2, speed: 2, velo: 2, control: 2, stamina: 2 },
+			ap: 6,
 			lang: CFG.DEFAULT_LANG,
 			cond: CFG.CONDITION.START, // 調子 1〜5
 			streak: 0, // 連続成功
@@ -2529,6 +2759,11 @@ const Profile = (function () {
 				if (d.lang === "ja" || d.lang === "en") p.lang = d.lang
 				if (isFinite(d.cond)) p.cond = U.clamp(Math.round(d.cond), 1, 5)
 				if (d.hs && typeof d.hs === "object") for (const k2 in d.hs) if (isFinite(d.hs[k2])) p.hs[k2] = d.hs[k2]
+				if (POS_KEYS.indexOf(d.pos) !== -1) p.pos = d.pos
+				if (d.fmode === "A" || d.fmode === "B") p.fmode = d.fmode
+				if (isFinite(d.npcLv)) p.npcLv = U.clamp(Math.round(d.npcLv), 1, 4)
+				if (d.abil) for (const k3 in p.abil) if (isFinite(d.abil[k3])) p.abil[k3] = U.clamp(Math.round(d.abil[k3]), 0, ABIL_MAX)
+				if (isFinite(d.ap)) p.ap = Math.max(0, Math.floor(d.ap))
 			} catch (e) {
 				U.warn("profile.load", e)
 			}
@@ -2540,7 +2775,7 @@ const Profile = (function () {
 	function save(pid) {
 		const p = P[pid]
 		if (!p) return
-		const d = { xp: p.xp, coin: p.coin, owned: p.owned, loadout: p.loadout, customs: p.customs, stats: p.stats, lang: p.lang, cond: p.cond, hs: p.hs }
+		const d = { xp: p.xp, coin: p.coin, owned: p.owned, loadout: p.loadout, customs: p.customs, stats: p.stats, lang: p.lang, cond: p.cond, hs: p.hs, pos: p.pos, fmode: p.fmode, npcLv: p.npcLv, abil: p.abil, ap: p.ap }
 		U.call("setPlayerDbValue", [pid, KEY, JSON.stringify(d)])
 	}
 	function get(pid) {
@@ -2744,6 +2979,81 @@ const Profile = (function () {
 		return get(pid).stats
 	}
 
+	// ---------------- 能力（パワプロ風 G〜S） ----------------
+	// 効果は Profile.eff(key, lv) に集約（NPC も同じ式を使う）
+	function eff(key, lv) {
+		lv = U.clamp(lv === undefined ? 2 : lv, 0, ABIL_MAX)
+		if (key === "contact") return 0.92 + 0.04 * lv // ミートカーソルの大きさ倍率（F=1.0 / S=1.2）
+		if (key === "power") return 0.96 + 0.02 * lv // 打球初速の倍率（F=1.0 / S=1.1）
+		if (key === "speed") return 6.6 + 0.25 * lv // 走る速さ m/秒
+		if (key === "velo") return (lv - 2) * 2 // 球速 +km/h
+		if (key === "control") return 1.3 - 0.1 * lv // 制球ブレ倍率
+		if (key === "stamina") return 60 + 10 * lv // スタミナ最大値
+		return 1
+	}
+	function abil(pid, key) {
+		const a = get(pid).abil
+		return a && isFinite(a[key]) ? a[key] : 2
+	}
+	function abilEff(pid, key) {
+		return eff(key, abil(pid, key))
+	}
+	function abilLetter(lv) {
+		return ABIL_LETTER.charAt(U.clamp(lv, 0, ABIL_MAX))
+	}
+	function abilName(key, pid) {
+		const n = { contact: ["ミート", "Contact"], power: ["パワー", "Power"], speed: ["走力", "Speed"], velo: ["球速", "Velocity"], control: ["コントロール", "Control"], stamina: ["スタミナ", "Stamina"] }[key]
+		return n ? L(pid, n[0], n[1]) : key
+	}
+	function raiseCost(pid, key) {
+		return abil(pid, key) + 1
+	}
+	function raiseAbil(pid, key) {
+		const p = get(pid)
+		if (ABIL_KEYS.indexOf(key) === -1) return { ok: false, msg: "?" }
+		const lv = abil(pid, key)
+		if (lv >= ABIL_MAX) return { ok: false, msg: abilName(key, pid) + L(pid, " は最高ランク(S)です", " is already S rank") }
+		const c = raiseCost(pid, key)
+		if (p.ap < c) return { ok: false, msg: L(pid, "能力ポイントが足りません（必要 ", "Not enough ability points (need ") + c + " / " + p.ap + ")" }
+		p.ap -= c
+		p.abil[key] = lv + 1
+		save(pid)
+		return { ok: true, msg: abilName(key, pid) + " " + abilLetter(lv) + " → " + abilLetter(lv + 1) + L(pid, "（残り ", " (") + p.ap + "AP)" }
+	}
+	// 割り振りをやり直す（使ったポイントを全額返却）
+	function resetAbil(pid) {
+		const p = get(pid)
+		let refund = 0
+		for (let i = 0; i < ABIL_KEYS.length; i++) {
+			const k = ABIL_KEYS[i]
+			for (let lv = 2; lv < p.abil[k]; lv++) refund += lv + 1
+			for (let lv2 = p.abil[k]; lv2 < 2; lv2++) refund -= lv2 + 1
+			p.abil[k] = 2
+		}
+		p.ap = Math.max(0, p.ap + refund)
+		save(pid)
+		return { ok: true, msg: L(pid, "能力をリセットしました（", "Abilities reset (") + p.ap + "AP)" }
+	}
+	function buyAp(pid) {
+		const p = get(pid)
+		if (p.coin < AP_COIN) return { ok: false, msg: L(pid, "コインが足りません（", "Not enough coins (") + AP_COIN + ")" }
+		p.coin -= AP_COIN
+		p.ap++
+		save(pid)
+		return { ok: true, msg: "+1AP (" + p.ap + "AP)" }
+	}
+	function addAp(pid, n) {
+		get(pid).ap += n
+		save(pid)
+	}
+	function setOpt(pid, key, val) {
+		const p = get(pid)
+		if (key === "pos" && POS_KEYS.indexOf(val) !== -1) p.pos = val
+		else if (key === "fmode" && (val === "A" || val === "B")) p.fmode = val
+		else if (key === "npcLv" && isFinite(val)) p.npcLv = U.clamp(Math.round(val), 1, 4)
+		save(pid)
+	}
+
 	return {
 		get: get,
 		load: load,
@@ -2773,6 +3083,20 @@ const Profile = (function () {
 			save(pid)
 		},
 		stats: stats,
+		eff: eff,
+		abil: abil,
+		abilEff: abilEff,
+		abilLetter: abilLetter,
+		abilName: abilName,
+		raiseCost: raiseCost,
+		raiseAbil: raiseAbil,
+		resetAbil: resetAbil,
+		buyAp: buyAp,
+		addAp: addAp,
+		setOpt: setOpt,
+		POS_KEYS: POS_KEYS,
+		ABIL_KEYS: ABIL_KEYS,
+		AP_COIN: AP_COIN,
 		MAX_PER_DIR: MAX_PER_DIR,
 		MAX_LOADOUT: MAX_LOADOUT,
 	}
@@ -2780,45 +3104,43 @@ const Profile = (function () {
 
 // ===== src/08_game.js =====
 // =====================================================================
-// 08_game.js — 試合進行
-//  - フリー打撃（/bat, 順番待ちあり）
-//  - チーム戦（ロビーの赤/青パッドで参加）：打順・ネクストバッターズサークル・
-//    走者と得点・3アウトで攻守交代（守備側の誰かが /pitch すれば人間投手）
+// 08_game.js — スタジアムの使い分けと結果の振り分け
+//  - フリー打撃（ロビーのパッド / /bat、順番待ちあり）と人間投手（/pitch）
 //  - スタジアムを使う練習ミニゲーム（ホームラン競争・実践打撃）は field を占有する
+//  - 本格試合（チーム戦）は 12_match.js の Match が担当。試合中は投球/打球の結果を Match へ渡す
 // =====================================================================
 
 const Game = (function () {
 	let batterId = null
 	let queue = [] // フリー打撃の順番待ち
 	let count = { b: 0, s: 0, o: 0 }
-	let inning = 1
-	let top = true // 表(赤の攻撃) / 裏(青の攻撃)
-	const teams = { red: [], blue: [] }
-	const orderIdx = { red: 0, blue: 0 }
-	const score = { red: 0, blue: 0 }
-	let battingTeam = "red"
-	let bases = [false, false, false]
+	let freePa = 1 // フリー打撃の打席番号
 	let practice = null // { pid, type } スタジアム練習中
 	let onDeckPid = null
 	const cpuModes = {}
 	const strikeRates = {}
 
 	function batter() {
-		return batterId
+		return Match.active() ? Match.batterPid() : batterId
+	}
+	// 打者（人間 or NPC）が打席にいて投球してよいか
+	function atBat() {
+		return Match.active() ? Match.atBat() : batterId !== null
+	}
+	function paId() {
+		return Match.active() ? Match.paId() : freePa
 	}
 	function name(pid) {
 		return U.call("getEntityName", [pid], "Player") || "Player"
 	}
 	function teamOf(pid) {
-		if (teams.red.indexOf(pid) !== -1) return "red"
-		if (teams.blue.indexOf(pid) !== -1) return "blue"
-		return null
+		return Match.teamOf(pid)
 	}
 	function teamName(team, pid) {
 		return team === "red" ? L(pid, "赤チーム", "Red") : L(pid, "青チーム", "Blue")
 	}
 	function matchActive() {
-		return teams.red.length + teams.blue.length > 0
+		return Match.active()
 	}
 	function cpuMode(pid) {
 		if (practice && practice.pid === pid && practice.cpuMode) return practice.cpuMode
@@ -2828,6 +3150,7 @@ const Game = (function () {
 		cpuModes[pid] = m
 	}
 	function cpuStrikeRate(pid) {
+		if (Match.active()) return Match.cpuStrikeRate()
 		if (practice && practice.pid === pid && practice.strikeRate) return practice.strikeRate
 		return strikeRates[pid] || CFG.PITCH.CPU_STRIKE_RATE
 	}
@@ -2835,7 +3158,13 @@ const Game = (function () {
 		strikeRates[pid] = r
 	}
 	function getCount() {
-		return { b: count.b, s: count.s, o: count.o, inning: inning, top: top, bases: bases.slice(), score: { red: score.red, blue: score.blue }, battingTeam: battingTeam }
+		if (Match.active()) return Match.getCount()
+		return { b: count.b, s: count.s, o: count.o }
+	}
+	// 投球の補正：能力(球速)＋試合中はスタミナ
+	function adjustPitch(def, pitcherId) {
+		if (Match.active()) return Match.adjustPitch(def)
+		return pitcherId ? Pitches.adjust(def, Profile.abilEff(pitcherId, "velo"), 1) : def
 	}
 	function queueOf() {
 		return queue.slice()
@@ -2863,6 +3192,7 @@ const Game = (function () {
 	}
 	function goStands(pid) {
 		if (!Field.getOrigin()) return
+		if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, true)
 		leaveRole(pid, true)
 		tp(pid, Field.standsSpot(Math.random() < 0.5 ? 1 : -1))
 		UI.setRole(pid, "none")
@@ -2877,11 +3207,12 @@ const Game = (function () {
 	function requestBat(pid) {
 		if (!Field.isReady()) return notReady(pid)
 		if (batterId === pid) return
-		if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
 		if (matchActive() || practice) {
-			U.call("sendMessage", [pid, L(pid, "⚾ 試合/練習でスタジアム使用中です。チームに入るか、ミニゲームで遊んでね", "⚾ The stadium is in use (match/practice). Join a team or play a minigame."), { color: "#ff9f9f" }])
+			U.call("sendMessage", [pid, L(pid, "⚾ 試合/練習でスタジアム使用中です。チームエリアに入るか、ミニゲームで遊んでね", "⚾ The stadium is in use (match/practice). Join a team or play a minigame."), { color: "#ff9f9f" }])
 			return
 		}
+		if (Match.memberOf(pid)) return
+		if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
 		if (Pitching.human() === pid) leaveRole(pid, true)
 		if (batterId === null) startBatter(pid)
 		else if (queue.indexOf(pid) === -1) {
@@ -2893,6 +3224,7 @@ const Game = (function () {
 	}
 	function startBatter(pid) {
 		batterId = pid
+		freePa++
 		if (onDeckPid === pid) onDeckPid = null
 		count.b = 0
 		count.s = 0
@@ -2913,124 +3245,19 @@ const Game = (function () {
 		Pitching.abort()
 		Batting.exit(pid)
 		if (U.isPlayerOnline(pid)) {
-			UI.setRole(pid, teamOf(pid) ? "team" : "none")
-			if (teamOf(pid)) tp(pid, Field.onDeck(teamOf(pid) === "red" ? 1 : -1))
-			else if (!practice) teleportLobby(pid)
+			UI.setRole(pid, Match.memberOf(pid) || Match.isWaiting(pid) ? "team" : "none")
+			if (!practice) teleportLobby(pid)
 		}
 		updateBoard()
 	}
-	// 次の打者をネクストバッターズサークルへ
-	function nextBatterCandidate() {
-		if (matchActive()) {
-			const list = teams[battingTeam]
-			if (list.length === 0) return null
-			return list[(orderIdx[battingTeam] + (batterId ? 1 : 0)) % list.length]
-		}
-		return queue.length > 0 ? queue[0] : null
-	}
+	// 次の打者をネクストバッターズサークルへ（フリー打撃の順番待ち）
 	function sendOnDeck() {
-		const n = nextBatterCandidate()
+		const n = queue.length > 0 ? queue[0] : null
 		if (!n || n === batterId || n === onDeckPid) return
 		onDeckPid = n
-		const sideT = teamOf(n) === "blue" ? -1 : 1
-		tp(n, Field.onDeck(sideT))
+		tp(n, Field.onDeck(1))
 		U.flash(n, "middleTextUpper", L(n, "ネクストバッター！ サークルで準備", "On deck! Get ready in the circle"), 2000)
 		U.call("sendMessage", [n, L(n, "🟡 次の打者です。ネクストバッターズサークルで待機中…", "🟡 You're on deck. Waiting in the on-deck circle..."), { color: "#ffd84a" }])
-	}
-
-	// ---------------- チーム戦 ----------------
-	function joinTeam(pid, team) {
-		if (!Field.isReady()) return notReady(pid)
-		if (teamOf(pid) === team) return
-		leaveRole(pid, true)
-		if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
-		const wasActive = matchActive()
-		teams[team].push(pid)
-		UI.setRole(pid, "team")
-		msgEach("⚾ " + name(pid) + " が" + teamName(team, null) + "に参加！（赤" + teams.red.length + " vs 青" + teams.blue.length + "）", "⚾ " + name(pid) + " joined " + (team === "red" ? "Red" : "Blue") + " (Red " + teams.red.length + " vs Blue " + teams.blue.length + ")", team === "red" ? "#ff7b7b" : "#7bb8ff")
-		if (!wasActive) {
-			// 試合開始：フリー打撃・順番待ちを解散
-			if (batterId && !teamOf(batterId)) endBatter()
-			for (let i = 0; i < queue.length; i++) UI.setRole(queue[i], "none")
-			queue = []
-			resetMatch()
-			flashEach("middleTextUpper", "プレイボール！", "Play ball!", 1800)
-		}
-		tp(pid, Field.onDeck(team === "red" ? 1 : -1))
-		U.after(800, nextMatchBatter)
-	}
-	function resetMatch() {
-		count = { b: 0, s: 0, o: 0 }
-		inning = 1
-		top = true
-		score.red = 0
-		score.blue = 0
-		bases = [false, false, false]
-		battingTeam = teams.red.length > 0 ? "red" : "blue"
-		orderIdx.red = 0
-		orderIdx.blue = 0
-	}
-	function nextMatchBatter() {
-		if (!matchActive() || batterId !== null || practice) return
-		if (teams[battingTeam].length === 0) battingTeam = battingTeam === "red" ? "blue" : "red"
-		const list = teams[battingTeam]
-		if (list.length === 0) return
-		const pid = list[orderIdx[battingTeam] % list.length]
-		if (Pitching.human() === pid) leaveRole(pid, true)
-		startBatter(pid)
-	}
-	function leaveTeam(pid) {
-		const t = teamOf(pid)
-		if (!t) return
-		teams[t].splice(teams[t].indexOf(pid), 1)
-		if (!matchActive()) {
-			msgEach("⚾ 試合終了！ 赤 " + score.red + " - " + score.blue + " 青", "⚾ Game over! Red " + score.red + " - " + score.blue + " Blue", "#ffd84a")
-			resetMatch()
-		}
-	}
-	function advance(n, batterToo) {
-		let runs = 0
-		const nb = [false, false, false]
-		for (let i = 2; i >= 0; i--) {
-			if (!bases[i]) continue
-			const to = i + n
-			if (to >= 3) runs++
-			else nb[to] = true
-		}
-		if (batterToo) {
-			if (n >= 4) runs++
-			else nb[n - 1] = true
-		}
-		bases = nb
-		return runs
-	}
-	function walk() {
-		let runs = 0
-		if (bases[0]) {
-			if (bases[1]) {
-				if (bases[2]) runs = 1
-				bases[2] = true
-			}
-			bases[1] = true
-		}
-		bases[0] = true
-		return runs
-	}
-	function addRuns(n) {
-		if (!matchActive() || n <= 0) return
-		score[battingTeam] += n
-		flashEach("middleTextTop", n + "点！ 赤 " + score.red + " - " + score.blue + " 青", n + " run(s)! Red " + score.red + " - " + score.blue + " Blue", 2500)
-	}
-	function switchSides() {
-		count.o = 0
-		bases = [false, false, false]
-		const other = battingTeam === "red" ? "blue" : "red"
-		if (teams[other].length > 0) battingTeam = other
-		if (battingTeam === "red") inning++
-		top = battingTeam === "red"
-		U.after(900, function () {
-			flashEach("middleTextUpper", "スリーアウト！チェンジ（" + inning + "回" + (top ? "表" : "裏") + "）", "Three outs! Change (inning " + inning + (top ? " top" : " bottom") + ")", 1600)
-		})
 	}
 
 	// ---------------- 投手 ----------------
@@ -3046,8 +3273,8 @@ const Game = (function () {
 			U.call("sendMessage", [pid, L(pid, "⚾ スタジアムは練習で使用中です", "⚾ The stadium is in use for practice"), { color: "#ff9f9f" }])
 			return
 		}
-		if (matchActive() && teamOf(pid) === battingTeam) {
-			U.call("sendMessage", [pid, L(pid, "⚾ 攻撃中のチームは投げられません", "⚾ Your team is batting"), { color: "#ff9f9f" }])
+		if (matchActive() || Match.memberOf(pid)) {
+			U.call("sendMessage", [pid, L(pid, "⚾ 試合中の投手は自動で決まります（[B]オプションで希望ポジション「投手」）", "⚾ In a match the pitcher is chosen automatically (set your position to Pitcher with [B])"), { color: "#ff9f9f" }])
 			return
 		}
 		if (batterId === pid) endBatter()
@@ -3076,6 +3303,7 @@ const Game = (function () {
 		U.call("setClientOption", [pid, "crosshairText", ""])
 	}
 	function leaveRole(pid, silent) {
+		if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, true)
 		if (practice && practice.pid === pid) Minigames.stop(pid, true)
 		if (batterId === pid) endBatter()
 		if (Pitching.human() === pid) {
@@ -3083,7 +3311,6 @@ const Game = (function () {
 			Pitching.clearHuman()
 			restoreMove(pid)
 		}
-		if (teamOf(pid)) leaveTeam(pid)
 		removeFromQueue(pid)
 		UI.setRole(pid, "none")
 		if (!silent) teleportLobby(pid)
@@ -3096,7 +3323,7 @@ const Game = (function () {
 			notReady(pid)
 			return false
 		}
-		if (matchActive() || (batterId && batterId !== pid) || (practice && practice.pid !== pid) || Pitching.human()) {
+		if (matchActive() || Match.memberOf(pid) || (batterId && batterId !== pid) || (practice && practice.pid !== pid) || Pitching.human()) {
 			U.call("sendMessage", [pid, L(pid, "⚾ スタジアムが使用中です。少し待ってね", "⚾ The stadium is busy. Try again soon."), { color: "#ff9f9f" }])
 			return false
 		}
@@ -3114,8 +3341,27 @@ const Game = (function () {
 
 	// ---------------- カウント・結果 ----------------
 	function updateBoard() {
-		Field.setLamps(count.b, count.s, count.o)
+		const c = getCount()
+		Field.setLamps(c.b, c.s, c.o)
 		UI.refreshAllHud()
+	}
+	// 試合開始時：フリー打撃・順番待ち・スタジアム練習・フリーの人間投手を解散
+	function clearForMatch() {
+		if (practice) Minigames.stop(practice.pid, false)
+		if (batterId !== null) endBatter()
+		for (let i = 0; i < queue.length; i++) UI.setRole(queue[i], Match.memberOf(queue[i]) ? "team" : "none")
+		queue = []
+		onDeckPid = null
+		count = { b: 0, s: 0, o: 0 }
+		const h = Pitching.human()
+		if (h !== null) {
+			Pitching.abort()
+			Pitching.clearHuman()
+			restoreMove(h)
+			UI.setRole(h, Match.memberOf(h) || Match.isWaiting(h) ? "team" : "none")
+			teleportLobby(h)
+		}
+		Pitching.abort()
 	}
 	function tell(pids, option, fn, ms) {
 		for (let i = 0; i < pids.length; i++) if (pids[i]) U.flash(pids[i], option, fn(pids[i]), ms)
@@ -3125,6 +3371,10 @@ const Game = (function () {
 	}
 
 	function onPitchResult(live, outcome, inZone) {
+		if (live.match) {
+			if (Match.active()) Match.onPitchResult(live, outcome, inZone)
+			return
+		}
 		const b = live.batterId
 		const pp = live.pitcherId
 		const who = [b, pp]
@@ -3153,7 +3403,6 @@ const Game = (function () {
 				}, 1400)
 				Profile.stats(b).bb++
 				Profile.reward(b, 5, 3)
-				addRuns(walk())
 				paOver = true
 			} else
 				tell(who, "middleTextUpper", function (p) {
@@ -3194,6 +3443,10 @@ const Game = (function () {
 	}
 
 	function onBattedResult(s, res) {
+		if (s.match) {
+			if (Match.active()) Match.onBattedResult(s, res)
+			return
+		}
 		const b = s.pid
 		const pp = s.pitcherId
 		const who = [b, pp]
@@ -3253,7 +3506,6 @@ const Game = (function () {
 				tell(who, "middleTextLower", info, 2800)
 				msgEach("🎆 " + name(b) + " のホームラン！ 飛距離 " + res.distM + "m", "🎆 " + name(b) + " homers! " + res.distM + "m", "#ffd84a")
 				Profile.reward(b, 40, 30)
-				addRuns(advance(4, true))
 			} else {
 				const R = { single: [15, 10, 1], double: [20, 14, 2], triple: [25, 18, 3] }[res.kind] || [15, 10, 1]
 				const C = CFG.SOUNDS.CHEER
@@ -3263,7 +3515,6 @@ const Game = (function () {
 				}, 1500)
 				tell(who, "middleTextLower", info, 1600)
 				Profile.reward(b, R[0], R[1])
-				addRuns(advance(R[2], true))
 			}
 		}
 		if (paOver) endPA()
@@ -3276,18 +3527,6 @@ const Game = (function () {
 		count.b = 0
 		count.s = 0
 		if (batterId) Profile.save(batterId)
-		if (matchActive()) {
-			const t = teamOf(batterId) || battingTeam
-			orderIdx[t] = (orderIdx[t] + 1) % Math.max(1, teams[t].length)
-			const threeOuts = count.o >= 3
-			if (threeOuts) switchSides()
-			U.after(1300, function () {
-				if (batterId !== null) endBatter()
-				onDeckPid = null
-				nextMatchBatter()
-			})
-			return
-		}
 		if (count.o >= 3) {
 			count.o = 0
 			U.after(900, function () {
@@ -3317,12 +3556,21 @@ const Game = (function () {
 			})
 	}
 	function onLeave(pid) {
+		Match.onLeave(pid)
 		leaveRole(pid, true)
 		Profile.forget(pid)
 	}
 
 	return {
 		batter: batter,
+		atBat: atBat,
+		paId: paId,
+		adjustPitch: adjustPitch,
+		clearForMatch: clearForMatch,
+		tp: tp,
+		freeBatter: function () {
+			return batterId
+		},
 		cpuMode: cpuMode,
 		setCpuMode: setCpuMode,
 		cpuStrikeRate: cpuStrikeRate,
@@ -3332,7 +3580,9 @@ const Game = (function () {
 		requestBat: requestBat,
 		requestPitch: requestPitch,
 		leaveRole: leaveRole,
-		joinTeam: joinTeam,
+		joinTeam: function (pid, team) {
+			Match.enterArea(pid, team)
+		},
 		teamOf: teamOf,
 		teamName: teamName,
 		goStands: goStands,
@@ -3356,7 +3606,10 @@ const Game = (function () {
 // ===== src/09_ui.js =====
 // =====================================================================
 // 09_ui.js — HUD・操作ボタン・専用UI（ショップ画面を利用） ／ 日本語・English 切替
-//   [メニュー]     試合参加(赤/青)・観戦席・フリー打撃・マウンド・7種ミニゲーム・言語
+//   ※ [B] で開くのは「オプション・能力・球種」だけ。試合参加・ミニゲーム・観戦・フリー打撃は
+//      ロビーのエリア/パッドから選ぶ（メニューには出さない）
+//   [オプション]   希望ポジション・守備操作モード(A/B)・NPC難易度(1人プレイ時)・言語
+//   [能力]         ミート/パワー/走力/球速/コントロール/スタミナ に能力ポイントを割り振り
 //   [変化球ラボ]   元にする球種を選び、変化量/キレ/重さ/揺れ/球速/名前をカスタム → コインで作成/改造
 //   [球種解放]     XP で球種を解放（所持数が増えるほど必要XPが増える）
 //   [持ち球]       試合用の持ち球を編成（1方向2球種・合計12球種まで）
@@ -3364,10 +3617,11 @@ const Game = (function () {
 // =====================================================================
 
 const UI = (function () {
-	const roles = {} // pid -> none | batter | pitcher | queue | team | mini
+	const roles = {} // pid -> none | batter | pitcher | queue | team | fielder | runner | mini
 	const drafts = {}
 	const K = CFG.KEYS
-	const CAT_MENU = "bb_menu",
+	const CAT_OPT = "bb_opt",
+		CAT_ABIL = "bb_abil",
 		CAT_LAB = "bb_lab",
 		CAT_UNLOCK = "bb_unlock",
 		CAT_LOADOUT = "bb_loadout",
@@ -3375,27 +3629,38 @@ const UI = (function () {
 
 	// ---------------- 役割とボタン ----------------
 	function buttons(role, pid) {
-		const menu = { id: "menu", icon: "bars", keycode: K.MENU, description: L(pid, "メニュー（試合・観戦・ミニゲーム・言語）", "Menu (match, stands, minigames, language)") }
+		const menu = { id: "options", icon: "gear", keycode: K.OPTIONS, description: L(pid, "オプション・能力・球種（ポジション/守備モード/NPC難易度/言語）", "Options, abilities & pitches (position / fielding mode / NPC level / language)") }
+		const inMatch = Match.active() && Match.memberOf(pid)
 		const lab = { id: "lab", icon: "flask", keycode: K.LAB, description: L(pid, "変化球ラボ / 球種解放 / 持ち球", "Pitch Lab / Unlock / Loadout") }
 		const leave = function (ja, en) {
 			return { id: "leave", icon: "right-from-bracket", keycode: K.LEAVE, description: L(pid, ja, en) }
 		}
-		if (role === "batter")
-			return [
+		if (role === "batter") {
+			const bb = [
 				{ id: "swing", icon: "baseball-bat-ball", keycode: K.SWING, description: L(pid, "スイング（左クリックでもOK・右クリック=強振）", "Swing (left click, right click = power)") },
 				{ id: "hand", icon: "arrows-left-right", keycode: K.HAND, description: L(pid, "右打席/左打席", "Bat right/left") },
-				{ id: "cpumode", icon: "robot", keycode: K.CPU_MODE, description: L(pid, "CPUの球種を切替", "CPU pitch type") },
-				leave("打席を外す", "Leave the box"),
-				menu,
 			]
-		if (role === "pitcher")
-			return [
+			if (!inMatch) bb.push({ id: "cpumode", icon: "robot", keycode: K.CPU_MODE, description: L(pid, "CPUの球種を切替", "CPU pitch type") }, leave("打席を外す", "Leave the box"))
+			bb.push(menu)
+			return bb
+		}
+		if (role === "pitcher") {
+			const pb = [
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },
 				{ id: "next", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "次の球種", "Next pitch") },
 				{ id: "hand", icon: "hand", keycode: K.HAND, description: L(pid, "右投げ/左投げ", "Throw right/left") },
-				leave("マウンドを降りる", "Leave the mound"),
+			]
+			if (!inMatch) pb.push(leave("マウンドを降りる", "Leave the mound"))
+			pb.push(menu)
+			return pb
+		}
+		if (role === "runner")
+			return [
+				{ id: "steal", icon: "person-running", keycode: K.STEAL, description: L(pid, "盗塁する（次の投球でスタート）", "Steal (go on the next pitch)") },
+				{ id: "nosteal", icon: "hand", keycode: K.NO_STEAL, description: L(pid, "盗塁しない（走塁は自動）", "Don't steal (auto running)") },
 				menu,
 			]
+		if (role === "fielder") return [menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")]
 		if (role === "mini")
 			return [
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },
@@ -3404,11 +3669,10 @@ const UI = (function () {
 				menu,
 			]
 		if (role === "queue") return [leave("打席待ちをやめる", "Leave the line"), menu, lab]
-		if (role === "team") return [{ id: "pitch", icon: "baseball", keycode: K.PITCH, description: L(pid, "守備中ならマウンドへ", "Take the mound (when fielding)") }, leave("チームを抜ける", "Leave team"), menu, lab]
+		if (role === "team") return [menu, lab, leave("チームを抜ける（試合中はNPCが交代）", "Leave team (an NPC takes over)")]
 		return [
-			{ id: "bat", icon: "baseball-bat-ball", keycode: K.BAT, description: L(pid, "フリー打撃（CPU投手）", "Free batting (CPU pitcher)") },
-			{ id: "pitch", icon: "baseball", keycode: K.PITCH, description: L(pid, "マウンドへ", "Take the mound") },
 			menu,
+			{ id: "pitch", icon: "baseball", keycode: K.PITCH, description: L(pid, "マウンドへ（フリー）", "Take the mound (free play)") },
 			lab,
 			{ id: "lang", icon: "language", keycode: K.LANG, description: "日本語 / English" },
 		]
@@ -3448,26 +3712,28 @@ const UI = (function () {
 		const b = Game.batter()
 		const lines = []
 		lines.push({ str: "⚾ Bloxd Baseball\n", style: { color: "#ffd84a", fontWeight: "bold" } })
+		const ml = Match.hudLines(pid)
+		for (let i = 0; i < ml.length; i++) lines.push(ml[i])
 		if (Game.matchActive()) {
-			lines.push({ str: L(pid, "赤 ", "Red ") + c.score.red + " - " + c.score.blue + L(pid, " 青", " Blue") + "  " + c.inning + L(pid, c.top ? "回表" : "回裏", c.top ? " Top" : " Bot") + "\n", style: { color: "#ffffff", fontWeight: "bold" } })
-			lines.push({ str: L(pid, "塁 ", "Bases ") + (c.bases[2] ? "◆" : "◇") + (c.bases[1] ? "◆" : "◇") + (c.bases[0] ? "◆" : "◇") + L(pid, "（三二一）", " (3B 2B 1B)") + "\n", style: { color: "#dddddd" } })
+			lines.push({ str: "B " + dots(c.b, 3) + "  S " + dots(c.s, 2) + "\n", style: { color: "#7cff6b" } })
+		} else {
+			lines.push({ str: "B " + dots(c.b, 3) + "  S " + dots(c.s, 2) + "  O " + dots(c.o, 2) + "\n", style: { color: "#7cff6b" } })
+			lines.push({ str: L(pid, "打者: ", "Batter: ") + (b ? Game.name(b) : "-") + L(pid, "  投手: ", "  Pitcher: ") + (Pitching.human() ? Game.name(Pitching.human()) : "CPU") + "\n", style: { color: "#dddddd" } })
 		}
-		lines.push({ str: "B " + dots(c.b, 3) + "  S " + dots(c.s, 2) + "  O " + dots(c.o, 2) + "\n", style: { color: "#7cff6b" } })
-		lines.push({ str: L(pid, "打者: ", "Batter: ") + (b ? Game.name(b) : "-") + L(pid, "  投手: ", "  Pitcher: ") + (Pitching.human() ? Game.name(Pitching.human()) : "CPU") + "\n", style: { color: "#dddddd" } })
 		lines.push({ str: L(pid, "打率 ", "AVG ") + avg(st) + "  " + st.h + L(pid, "安打 ", "H ") + st.hr + L(pid, "本塁打", "HR") + "\n", style: { color: "#ffffff" } })
 		lines.push({ str: L(pid, "最長 ", "Longest ") + st.best + "m  " + L(pid, "奪三振 ", "K ") + st.pk + "\n", style: { color: "#cccccc" } })
 		lines.push({ str: L(pid, "調子: ", "Condition: ") + Profile.condName(pid) + L(pid, "  連続成功 ", "  streak ") + p.streak + "\n", style: { color: p.cond >= 4 ? "#ff9f4a" : p.cond <= 2 ? "#7bb8ff" : "#ffffff" } })
-		lines.push({ str: "XP " + p.xp + L(pid, "  コイン ", "  Coins ") + p.coin + "\n", style: { color: "#9fd3ff" } })
+		lines.push({ str: "XP " + p.xp + L(pid, "  コイン ", "  Coins ") + p.coin + "  AP " + p.ap + "\n", style: { color: "#9fd3ff" } })
 		lines.push({ str: L(pid, "持ち球 ", "Loadout ") + p.loadout.length + "/" + Profile.MAX_LOADOUT + L(pid, "  次の解放 ", "  next unlock ") + Profile.unlockCost(pid) + "XP\n", style: { color: "#9fd3ff" } })
-		const team = Game.teamOf(pid)
-		if (team) lines.push({ str: Game.teamName(team, pid) + "\n", style: { color: team === "red" ? "#ff7b7b" : "#7bb8ff" } })
-		if (r === "batter") {
+		if (r === "batter" && Game.matchActive()) {
+			lines.push({ str: L(pid, "タイミング補正 ", "Timing offset ") + Batting.latencyComp(pid) + "ms (/timing ±)", style: { color: "#888888" } })
+		} else if (r === "batter") {
 			lines.push({ str: "CPU: " + cpuModeLabel(pid) + "  " + (Batting.hand(pid) === "R" ? L(pid, "右打席", "Bats R") : L(pid, "左打席", "Bats L")) + "\n", style: { color: "#ffb36b" } })
 			lines.push({ str: L(pid, "タイミング補正 ", "Timing offset ") + Batting.latencyComp(pid) + "ms (/timing ±)", style: { color: "#888888" } })
 		} else if (r === "queue") {
 			lines.push({ str: L(pid, "打席待ち ", "In line #") + (Game.queue().indexOf(pid) + 1), style: { color: "#9fd3ff" } })
 		} else if (r === "none") {
-			lines.push({ str: L(pid, "[N]メニュー [B]打撃 [M]マウンド [L]ラボ [J]Lang", "[N]Menu [B]Bat [M]Mound [L]Lab [J]言語"), style: { color: "#888888" } })
+			lines.push({ str: L(pid, "ロビーの赤/青エリアで試合参加・パッドでミニゲーム\n[B]オプション/能力/球種 [L]ラボ [J]Lang", "Red/Blue area in the lobby = join a match, pads = minigames\n[B] Options/Abilities/Pitches [L] Lab [J] 言語"), style: { color: "#888888" } })
 		}
 		U.call("setClientOption", [pid, "RightInfoText", lines])
 	}
@@ -3592,36 +3858,88 @@ const UI = (function () {
 		return def.speed + "km/h  " + h + " / " + v + "  [" + Pitches.dirName(def.dir, pid) + "]"
 	}
 
-	function buildMenu(pid) {
-		U.call("configureShopCategoryForPlayer", [pid, CAT_MENU, { customTitle: L(pid, "メニュー", "Menu"), sortPriority: 50 }])
-		let sp = 100
-		const mi = function (key, image, ja, en, dja, den, btnJa, btnEn) {
-			item(pid, CAT_MENU, key, { image: image, customTitle: L(pid, ja, en), description: L(pid, dja, den), buyButtonText: L(pid, btnJa || "選ぶ", btnEn || "Go"), sortPriority: sp-- })
+	// ===== オプション（[B]） =====
+	const FMODE = ["A", "B"]
+	function posOptions(pid) {
+		return Profile.POS_KEYS.map(function (k) {
+			return Match.posName(k, pid)
+		})
+	}
+	function fmodeOptions(pid) {
+		return [L(pid, "A: 半自動＋ファインプレーはクリック", "A: Semi-auto + click for fine plays"), L(pid, "B: 自分で走って捕球＆送球", "B: Run, catch & throw yourself")]
+	}
+	function npcOptions(pid) {
+		return [L(pid, "初級", "Rookie"), L(pid, "中級", "Normal"), L(pid, "上級", "Pro"), L(pid, "最強", "Legend")]
+	}
+	function buildOptions(pid) {
+		const p = Profile.get(pid)
+		U.call("configureShopCategoryForPlayer", [pid, CAT_OPT, { customTitle: L(pid, "オプション", "Options"), sortPriority: 60 }])
+		const po = posOptions(pid)
+		item(pid, CAT_OPT, "opt_pos", {
+			image: "Compass",
+			customTitle: L(pid, "希望ポジション: ", "Preferred position: ") + Match.posName(p.pos, pid),
+			description: L(pid, "試合で守りたいポジション。空いていなければ自動で割り当て。「投手」希望が複数いると、イニングの区切りやスタミナ低下で自動交代します。", "Position you want in matches. If taken, one is assigned. With several pitcher-hopefuls, pitchers rotate automatically between innings or when tired."),
+			userInput: { type: "dropdown", dropdownOptions: po, initialValue: po[Profile.POS_KEYS.indexOf(p.pos)], autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 100,
+		})
+		const fo = fmodeOptions(pid)
+		item(pid, CAT_OPT, "opt_fmode", {
+			image: "Arrow",
+			customTitle: L(pid, "守備操作モード: ", "Fielding mode: ") + p.fmode,
+			description: L(pid, "A: 守備は自動。「ファインプレーチャンス」が出たらクリックでアウトに！\nB: 打球に走り寄ると捕球。ゴロはクリックで一塁へ送球。", "A: Automatic fielding. Click on 'Fine play chance' to make the out!\nB: Run to the ball to catch it. Click to throw grounders to first."),
+			userInput: { type: "dropdown", dropdownOptions: fo, initialValue: fo[FMODE.indexOf(p.fmode)], autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 99,
+		})
+		const no = npcOptions(pid)
+		item(pid, CAT_OPT, "opt_npc", {
+			image: "Iron Bar",
+			customTitle: L(pid, "NPC難易度: ", "NPC level: ") + no[p.npcLv - 1],
+			description: L(pid, "1人プレイ時のNPCの強さ。2人以上の試合では補充NPCの強さはランダムになります。", "NPC strength when you play alone. With 2+ players, fill-in NPCs get random strength."),
+			userInput: { type: "dropdown", dropdownOptions: no, initialValue: no[p.npcLv - 1], autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 98,
+		})
+		item(pid, CAT_OPT, "opt_lang", {
+			image: "Name Tag",
+			customTitle: L(pid, "言語: 日本語", "Language: English"),
+			description: L(pid, "表示言語を切り替えます", "Switch the display language"),
+			userInput: { type: "dropdown", dropdownOptions: ["日本語", "English"], initialValue: BB_lang(pid) === "en" ? "English" : "日本語", autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 97,
+		})
+		// ===== 能力（能力ポイントを割り振り） =====
+		U.call("configureShopCategoryForPlayer", [pid, CAT_ABIL, { customTitle: L(pid, "能力", "Abilities"), sortPriority: 55 }])
+		const desc = {
+			contact: [L(pid, "ミートカーソルが大きくなる", "Bigger contact cursor"), Math.round(Profile.eff("contact", Profile.abil(pid, "contact")) * 100) + "%"],
+			power: [L(pid, "打球が速く・遠くへ飛ぶ", "Harder, longer hits"), "x" + Profile.eff("power", Profile.abil(pid, "power")).toFixed(2)],
+			speed: [L(pid, "盗塁・内野安打・進塁・守備範囲", "Steals, infield hits, extra bases, range"), Profile.eff("speed", Profile.abil(pid, "speed")).toFixed(1) + "m/s"],
+			velo: [L(pid, "投げる球の球速アップ", "Faster pitches"), (Profile.eff("velo", Profile.abil(pid, "velo")) >= 0 ? "+" : "") + Profile.eff("velo", Profile.abil(pid, "velo")) + "km/h"],
+			control: [L(pid, "狙ったコースに投げられる", "Hit your spots"), L(pid, "ブレ", "scatter ") + "x" + Profile.eff("control", Profile.abil(pid, "control")).toFixed(1)],
+			stamina: [L(pid, "長いイニングを投げられる", "Pitch longer"), L(pid, "最大", "max ") + Profile.eff("stamina", Profile.abil(pid, "stamina"))],
 		}
-		const c = Game.getCount()
-		mi("m_red", "Red Wool", "🔴 赤チームで試合参加", "🔴 Join Red team", "チーム戦に参加（打順が近づくとネクストバッターズサークルへ）。いま 赤" + c.score.red + "-" + c.score.blue + "青", "Join the team match (you'll move to the on-deck circle when your turn is near). Score " + c.score.red + "-" + c.score.blue, "参加", "Join")
-		mi("m_blue", "Blue Wool", "🔵 青チームで試合参加", "🔵 Join Blue team", "チーム戦に参加。守備側ならマウンドにも上がれます", "Join the team match. When fielding you can take the mound.", "参加", "Join")
-		mi("m_stands", "Yellow Wool", "🏟 観戦席へ移動", "🏟 Go to the stands", "内野スタンドから試合を観戦", "Watch from the infield stands")
-		mi("m_lobby", "Compass", "🏠 ロビーへ戻る", "🏠 Back to lobby", "ロビーに戻ります（試合・練習から抜けます）", "Return to the lobby (leaves match/practice)")
-		mi("m_bat", "Stick", "🏏 フリー打撃", "🏏 Free batting", "CPU投手相手に自由に打つ（試合がない時）", "Hit freely against the CPU pitcher (when no match)")
-		const gs = Minigames.list()
-		for (let i = 0; i < gs.length; i++) {
-			const g = gs[i]
-			const mine = Profile.get(pid).hs[g.id] || 0
-			const hs = Minigames.hiscore(g.id)
-			item(pid, CAT_MENU, "mg_" + g.id, {
-				image: ["Diamond", "Firecracker", "Snowball", "Stick", "Gold Bar", "Book", "Arrow"][i],
-				customTitle: (i + 1) + ". " + Minigames.title(g, pid),
-				description: L(pid, g.descJa, g.descEn) + "\n" + L(pid, "自己ベスト ", "Your best ") + mine + (hs ? L(pid, " / 記録 ", " / record ") + hs.score + " (" + hs.name + ")" : "") + L(pid, "\nスコア・連続成功でコイン＆XP＆調子UP", "\nScore & streaks earn coins, XP and condition"),
-				buyButtonText: L(pid, "練習する", "Play"),
-				sortPriority: sp--,
+		item(pid, CAT_ABIL, "ab_info", { image: "Book", customTitle: L(pid, "能力ポイント: ", "Ability points: ") + p.ap + "AP", description: L(pid, "試合の勝敗・活躍で能力ポイント(AP)がもらえます。ランクを1つ上げるのに (今のランク+1) AP。", "Earn ability points (AP) from matches. Raising a rank costs (current rank + 1) AP."), canBuy: false, buyButtonText: "Info", sortPriority: 100 })
+		const ks = Profile.ABIL_KEYS
+		for (let i = 0; i < ks.length; i++) {
+			const k = ks[i]
+			const lv = Profile.abil(pid, k)
+			const cost = Profile.raiseCost(pid, k)
+			item(pid, CAT_ABIL, "ab_" + k, {
+				image: ["Stick", "Iron Bar", "Arrow", "Snowball", "Compass", "Gold Bar"][i],
+				customTitle: Profile.abilName(k, pid) + "  " + Profile.abilLetter(lv) + (lv < 7 ? " → " + Profile.abilLetter(lv + 1) : ""),
+				description: desc[k][0] + "（" + desc[k][1] + "）",
+				canBuy: lv < 7 && p.ap >= cost,
+				buyButtonText: lv >= 7 ? "MAX" : L(pid, "上げる ", "Raise ") + cost + "AP",
+				sortPriority: 90 - i,
 			})
 		}
-		mi("m_lang", "Name Tag", "🌐 Language: English", "🌐 言語: 日本語", "表示言語を切り替えます", "Switch the display language", "切替", "Switch")
+		item(pid, CAT_ABIL, "ab_buy", { image: "Gold Bar", customTitle: L(pid, "能力ポイントを買う", "Buy an ability point"), description: Profile.AP_COIN + L(pid, "コインで1AP", " coins for 1 AP"), canBuy: p.coin >= Profile.AP_COIN, buyButtonText: Profile.AP_COIN + L(pid, "コイン", " coins"), sortPriority: 20 })
+		item(pid, CAT_ABIL, "ab_reset", { image: "Book", customTitle: L(pid, "割り振りをやり直す", "Reset allocation"), description: L(pid, "全能力をFに戻し、使ったAPを全額返却", "All abilities back to F, full AP refund"), buyButtonText: L(pid, "リセット", "Reset"), sortPriority: 10 })
 	}
 
 	function buildShop(pid) {
-		buildMenu(pid)
+		buildOptions(pid)
 		const p = Profile.get(pid)
 		const d = draft(pid)
 		U.call("configureShopCategoryForPlayer", [pid, CAT_LAB, { customTitle: L(pid, "変化球ラボ", "Pitch Lab"), sortPriority: 40 }])
@@ -3731,9 +4049,10 @@ const UI = (function () {
 		buildShop(pid)
 		U.call("openShop", [pid, false, CAT_LAB])
 	}
+	// [B] オプション・能力・球種（試合参加やミニゲームはロビーで選ぶので出さない）
 	function openMenu(pid) {
 		buildShop(pid)
-		U.call("openShop", [pid, false, CAT_MENU])
+		U.call("openShop", [pid, false, CAT_OPT])
 	}
 
 	function result(pid, r) {
@@ -3744,16 +4063,12 @@ const UI = (function () {
 		}
 	}
 
-	// メニュー項目の実行（パッドからも呼ばれる）
+	// ロビーのエリア/パッドの実行
 	function menuAction(pid, key) {
-		if (key === "m_red" || key === "red") Game.joinTeam(pid, "red")
-		else if (key === "m_blue" || key === "blue") Game.joinTeam(pid, "blue")
-		else if (key === "m_stands" || key === "stands") Game.goStands(pid)
-		else if (key === "m_lobby" || key === "lobby") Game.leaveRole(pid, false)
-		else if (key === "m_bat") Game.requestBat(pid)
-		else if (key === "m_lang" || key === "lang") toggleLang(pid)
-		else if (key === "menu") openMenu(pid)
-		else if (key.indexOf("mg_") === 0) Minigames.start(pid, key.slice(3))
+		if (key === "red" || key === "blue") Match.enterArea(pid, key)
+		else if (key === "stands") Game.goStands(pid)
+		else if (key === "bat") Game.requestBat(pid)
+		else if (key === "lang") toggleLang(pid)
 		else if (key.indexOf("mg:") === 0) Minigames.start(pid, key.slice(3))
 	}
 
@@ -3761,9 +4076,33 @@ const UI = (function () {
 	function onShop(pid, cat, key, input) {
 		const val = input === undefined || input === null ? "" : String(input)
 		const d = draft(pid)
-		if (cat === CAT_MENU) {
-			menuAction(pid, key)
-			return
+		if (cat === CAT_OPT) {
+			if (key === "opt_pos") {
+				const i = posOptions(pid).indexOf(val)
+				if (i >= 0) {
+					Profile.setOpt(pid, "pos", Profile.POS_KEYS[i])
+					msg(pid, L(pid, "希望ポジション: ", "Preferred position: ") + val + (Match.memberOf(pid) ? L(pid, "（次の試合から反映）", " (applies from the next match)") : ""), "#9fd3ff")
+				}
+			} else if (key === "opt_fmode") {
+				const i2 = fmodeOptions(pid).indexOf(val)
+				if (i2 >= 0) {
+					Profile.setOpt(pid, "fmode", FMODE[i2])
+					msg(pid, L(pid, "守備操作モード: ", "Fielding mode: ") + val, "#9fd3ff")
+				}
+			} else if (key === "opt_npc") {
+				const i3 = npcOptions(pid).indexOf(val)
+				if (i3 >= 0) {
+					Profile.setOpt(pid, "npcLv", i3 + 1)
+					msg(pid, L(pid, "NPC難易度: ", "NPC level: ") + val + L(pid, "（1人プレイ時）", " (solo play)"), "#9fd3ff")
+				}
+			} else if (key === "opt_lang") {
+				const want = val === "English" ? "en" : "ja"
+				if (want !== BB_lang(pid)) toggleLang(pid)
+			}
+		} else if (cat === CAT_ABIL) {
+			if (key === "ab_buy") result(pid, Profile.buyAp(pid))
+			else if (key === "ab_reset") result(pid, Profile.resetAbil(pid))
+			else if (key.indexOf("ab_") === 0) result(pid, Profile.raiseAbil(pid, key.slice(3)))
 		}
 		if (cat === CAT_LAB) {
 			if (key === "lab_slot") {
@@ -3791,7 +4130,7 @@ const UI = (function () {
 			else if (key === "lab_wobble") setDraft(pid, { wobble: num(val) })
 			else if (key === "lab_test") {
 				Game.setCpuMode(pid, "draft")
-				msg(pid, L(pid, "🧪 CPUが試作球「", "🧪 The CPU will throw your prototype \"") + d.name + L(pid, "」を投げます。[B]でフリー打撃へ！", "\". Press [B] for free batting!"), "#ffd84a")
+				msg(pid, L(pid, "🧪 CPUが試作球「", "🧪 The CPU will throw your prototype \"") + d.name + L(pid, "」を投げます。ロビーのオレンジのパッドでフリー打撃へ！", "\". Step on the orange lobby pad for free batting!"), "#ffd84a")
 			} else if (key === "lab_save") {
 				const r = Profile.saveCustom(pid, d.slot, d)
 				result(pid, r)
@@ -3895,18 +4234,25 @@ function BB_command(pid, raw) {
 			Game.requestBat(pid)
 			return true
 		case "menu":
+		case "options":
+		case "opt":
 			UI.openMenu(pid)
 			return true
 		case "team":
-			if (a[0] === "red" || a[0] === "赤") Game.joinTeam(pid, "red")
-			else if (a[0] === "blue" || a[0] === "青") Game.joinTeam(pid, "blue")
-			else UI.msg(pid, L(pid, "使い方: /team red または /team blue", "Usage: /team red or /team blue"), "#ff9f9f")
+			if (a[0] === "red" || a[0] === "赤") Match.enterArea(pid, "red")
+			else if (a[0] === "blue" || a[0] === "青") Match.enterArea(pid, "blue")
+			else UI.msg(pid, L(pid, "使い方: /team red または /team blue（ロビーの赤/青エリアに入るのと同じ）", "Usage: /team red or /team blue (same as stepping on the lobby area)"), "#ff9f9f")
+			return true
+		case "steal":
+			Match.setSteal(pid, a[0] !== "off")
 			return true
 		case "stands":
 		case "watch":
 			Game.goStands(pid)
 			return true
 		case "lobby":
+			if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
+			if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, false)
 			Game.leaveRole(pid, false)
 			return true
 		case "lang":
@@ -3930,6 +4276,7 @@ function BB_command(pid, raw) {
 			return true
 		case "leave":
 			if (Minigames.activeOf(pid)) Minigames.stop(pid, false)
+			else if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, false)
 			else Game.leaveRole(pid, false)
 			return true
 		case "lab":
@@ -4024,6 +4371,7 @@ function BB_command(pid, raw) {
 			const ids = api.getPlayerIds()
 			for (let i = 0; i < ids.length; i++) {
 				if (Minigames.activeOf(ids[i])) Minigames.stop(ids[i], true)
+				Match.leave(ids[i], true)
 				Game.leaveRole(ids[i], true)
 			}
 			Balls.clearAll("rebuild")
@@ -4048,7 +4396,7 @@ function BB_command(pid, raw) {
 	return false
 }
 
-// ロビーのパッド（赤/青チーム・観戦席・メニュー・言語・7種ミニゲーム）に乗ると決定
+// ロビーのエリア/パッド（赤/青チームエリア・観戦席・フリー打撃・言語・7種ミニゲーム）に乗ると決定
 const BB_padState = {}
 let BB_padTickN = 0
 function BB_padTick(t) {
@@ -4059,7 +4407,7 @@ function BB_padTick(t) {
 	for (let i = 0; i < ids.length; i++) {
 		const pid = ids[i]
 		const r = UI.role(pid)
-		if (r !== "none" && r !== "queue") continue
+		if (r !== "none" && r !== "queue" && r !== "team") continue
 		const p = U.call("getPosition", [pid], null)
 		if (!p || Math.abs(p[1] - gt) > 1.2) {
 			delete BB_padState[pid]
@@ -4067,7 +4415,8 @@ function BB_padTick(t) {
 		}
 		let on = null
 		for (let j = 0; j < pads.length; j++) {
-			if (Math.abs(p[0] - pads[j].x) <= 1.6 && Math.abs(p[2] - pads[j].z) <= 1.6) on = pads[j]
+			const rr = (pads[j].r || 1) + 0.6
+			if (Math.abs(p[0] - pads[j].x) <= rr && Math.abs(p[2] - pads[j].z) <= rr) on = pads[j]
 		}
 		const st = BB_padState[pid]
 		if (!on) {
@@ -4084,10 +4433,10 @@ function BB_padTick(t) {
 	}
 }
 function BB_padLabel(pid, id) {
-	if (id === "red") return L(pid, "🔴 赤チームで試合参加", "🔴 Join Red team")
-	if (id === "blue") return L(pid, "🔵 青チームで試合参加", "🔵 Join Blue team")
+	if (id === "red") return L(pid, "🔴 赤チームエリア（試合に参加）", "🔴 Red team area (join the match)")
+	if (id === "blue") return L(pid, "🔵 青チームエリア（試合に参加）", "🔵 Blue team area (join the match)")
 	if (id === "stands") return L(pid, "🏟 観戦席へ", "🏟 Go to the stands")
-	if (id === "menu") return L(pid, "📋 メニュー", "📋 Menu")
+	if (id === "bat") return L(pid, "🏏 フリー打撃（CPU投手）", "🏏 Free batting (CPU pitcher)")
 	if (id === "lang") return "🌐 日本語 / English"
 	if (id.indexOf("mg:") === 0) {
 		const gs = Minigames.list()
@@ -4122,6 +4471,11 @@ tick = function (ms) {
 		U.warn("batting", e)
 	}
 	try {
+		Match.tick(t)
+	} catch (e) {
+		U.warn("match", e)
+	}
+	try {
 		Minigames.tick(t)
 		BB_padTick(t)
 	} catch (e) {
@@ -4139,7 +4493,7 @@ onPlayerJoin = function (playerId) {
 	try {
 		Field.onPlayerJoin(playerId)
 		Game.onJoin(playerId)
-		UI.msg(playerId, L(playerId, "⚾ Bloxd Baseball へようこそ！ ロビーのパッド or [N]メニューで「試合参加・観戦・7種の練習ミニゲーム」を選べます。[J] English / /help", "⚾ Welcome to Bloxd Baseball! Use the lobby pads or [N] menu: join a match, watch, or play 7 minigames. [J] 日本語 / /help"), "#ffd84a")
+		UI.msg(playerId, L(playerId, "⚾ Bloxd Baseball へようこそ！ ロビーの赤/青の羊毛エリアに入ると試合に参加（自動で開始）。パッドで7種の練習ミニゲーム・観戦・フリー打撃。[B]でポジション・能力・球種  [J] English / /help", "⚾ Welcome to Bloxd Baseball! Step on the red/blue wool area in the lobby to join a match (auto start). Pads: 7 minigames, stands, free batting. [B] position/abilities/pitches  [J] 日本語 / /help"), "#ffd84a")
 	} catch (e) {
 		U.warn("join", e)
 	}
@@ -4163,6 +4517,7 @@ onPlayerClick = function (playerId, wasAltClick) {
 		if (r === "batter") Batting.swing(playerId, !!wasAltClick)
 		else if (r === "pitcher") Pitching.humanThrow(playerId)
 		else if (r === "mini") Minigames.onClick(playerId, !!wasAltClick)
+		else if (r === "fielder") Match.onFielderClick(playerId)
 	} catch (e) {
 		U.warn("click", e)
 	}
@@ -4172,7 +4527,9 @@ onPlayerPressedButton = function (playerId, buttonId) {
 	try {
 		const r = UI.role(playerId)
 		if (buttonId === "swing") Batting.swing(playerId, false)
-		else if (buttonId === "bat") Game.requestBat(playerId)
+		else if (buttonId === "steal") Match.setSteal(playerId, true)
+		else if (buttonId === "nosteal") Match.setSteal(playerId, false)
+		else if (buttonId === "options") UI.openMenu(playerId)
 		else if (buttonId === "pitch") Game.requestPitch(playerId)
 		else if (buttonId === "leave") BB_command(playerId, "leave")
 		else if (buttonId === "lab") UI.openLab(playerId)
@@ -4217,10 +4574,10 @@ onPlayerChat = function (playerId, chatMessage) {
 	}
 }
 
-// 打席・マウンド・ミニゲーム中はブロックを壊せない
+// 打席・マウンド・守備・走者・ミニゲーム中はブロックを壊せない
 onPlayerAttemptChangeBlock = function (playerId) {
 	const r = UI.role(playerId)
-	if (r === "batter" || r === "pitcher" || r === "mini") return "preventChange"
+	if (r === "batter" || r === "pitcher" || r === "mini" || r === "fielder" || r === "runner") return "preventChange"
 }
 
 onEntityDeleted = function (eId) {
@@ -4351,7 +4708,17 @@ const Minigames = (function () {
 			UI.msg(pid, title(g, pid) + L(pid, " は使用中です（", " is in use by ") + Game.name(areaUser[id]) + L(pid, "）", ""), "#ff9f9f")
 			return
 		}
-		Game.leaveRole(pid, true)
+		// 試合のメンバーは「打順待ち（攻撃中で打席・塁上にいない）」かカウントダウン中だけ遊べる
+		if (Match.memberOf(pid) || Match.isWaiting(pid)) {
+			if (g.field) {
+				UI.msg(pid, L(pid, "⚾ 試合中はスタジアムを使う練習はできません", "⚾ Stadium practice isn't available during a match"), "#ff9f9f")
+				return
+			}
+			if (!Match.canMinigame(pid)) {
+				UI.msg(pid, L(pid, "⚾ 今は試合の出番です（守備・打席・塁上）", "⚾ You're needed in the match right now"), "#ff9f9f")
+				return
+			}
+		} else Game.leaveRole(pid, true)
 		const sess = { pid: pid, g: g, score: 0, combo: 0, maxCombo: 0, meshes: [], balls: [], t0: U.now(), state: "init", data: {} }
 		if (g.field) {
 			const ok = Game.startFieldPractice(pid, g.id === "hrderby" ? { type: g.id, cpuMode: "hrderby", strikeRate: 0.97 } : { type: g.id, cpuMode: "random", strikeRate: 0.7 })
@@ -4381,7 +4748,7 @@ const Minigames = (function () {
 		if (sess.g.field) Game.endFieldPractice(pid)
 		else {
 			Game.restoreMove(pid)
-			UI.setRole(pid, "none")
+			UI.setRole(pid, Match.memberOf(pid) || Match.isWaiting(pid) ? "team" : "none")
 			if (!silent) Game.teleportLobby(pid)
 		}
 	}
@@ -5079,5 +5446,1521 @@ const Minigames = (function () {
 			for (const pid in sessions) out = out.concat(sessions[pid].meshes)
 			return out
 		},
+	}
+})()
+
+// ===== src/12_match.js =====
+// =====================================================================
+// 12_match.js — 本格試合（赤 vs 青のチーム戦）
+//  - ロビーの「赤チームエリア / 青チームエリア」(羊毛) に入る → 開始カウントダウン → 試合開始
+//    （1チーム9人。人間が9人未満なら残りはNPC。試合中も空きがあれば途中参加OK）
+//  - 切断・退出したプレイヤーのポジションと打順は NPC が引き継いで続行
+//  - 5回固定 / 3回終了以降10点差でコールド / 5回同点なら6・7回のタイブレーク（無死一・二塁）/ 7回同点は引き分け
+//  - 投手スタミナ：減ると球速・制球・変化量が低下。投手希望の人間が複数いれば自動で投手交代
+//  - 打順は「プレイヤー → 補充NPC」で最低4人。打順待ちの間は自由（ミニゲームOK）、近づいたらネクストサークルへ
+//  - 走者は「盗塁する / しない」だけ選ぶ。帰塁・進塁は自動
+//  - 守備モード A: 半自動＋ファインプレーのクリック / B: 自分で走って捕球＆送球
+//  - 試合後は勝敗と個人成績に応じてコイン・XP・能力ポイント
+// =====================================================================
+
+const Match = (function () {
+	const MC = CFG.MATCH
+	const POS = ["P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"]
+	const POS_NAME = { P: ["投手", "P"], C: ["捕手", "C"], "1B": ["一塁手", "1B"], "2B": ["二塁手", "2B"], "3B": ["三塁手", "3B"], SS: ["遊撃手", "SS"], LF: ["左翼手", "LF"], CF: ["中堅手", "CF"], RF: ["右翼手", "RF"] }
+	const AUTO_ORDER = ["SS", "CF", "2B", "3B", "1B", "LF", "RF", "C", "P"] // 「おまかせ」の割り当て順
+	const NPC_LINEUP = ["CF", "SS", "2B", "3B", "1B", "LF", "RF", "C", "P"] // NPC の打順
+	// prettier-ignore
+	const NPC_NAMES = [["佐藤", "Sato"], ["鈴木", "Suzuki"], ["高橋", "Takahashi"], ["田中", "Tanaka"], ["伊藤", "Ito"], ["渡辺", "Watanabe"], ["山本", "Yamamoto"], ["中村", "Nakamura"], ["小林", "Kobayashi"], ["加藤", "Kato"], ["吉田", "Yoshida"], ["山田", "Yamada"], ["松本", "Matsumoto"], ["井上", "Inoue"], ["木村", "Kimura"], ["林", "Hayashi"], ["清水", "Shimizu"], ["森", "Mori"], ["池田", "Ikeda"], ["橋本", "Hashimoto"], ["石川", "Ishikawa"], ["前田", "Maeda"], ["岡田", "Okada"], ["長谷川", "Hasegawa"]]
+	const SKILL_LV = [0, 1, 3, 5, 7] // NPC難易度 → 能力ランク
+	const SKILL_NAME = [["", ""], ["初級", "Rookie"], ["中級", "Normal"], ["上級", "Pro"], ["最強", "Legend"]]
+
+	let state = "idle" // idle | countdown | playing | ending
+	let cdEnd = 0
+	let cdLastSec = -1
+	let waiting = { red: [], blue: [] }
+	let teams = null
+	let inning = 1
+	let top = true // 表=赤の攻撃 / 裏=青の攻撃
+	let outs = 0
+	let balls = 0
+	let strikes = 0
+	let bases = [null, null, null] // { m: member }
+	let score = { red: 0, blue: 0 }
+	let line = { red: [], blue: [] }
+	let cur = null // 打席の選手（member）
+	let paSeq = 1
+	let nextAt = 0
+	let changing = false
+	let pending = null // 人間の守備待ち
+	let mstats = {} // pid -> 試合成績
+	let part = {} // pid -> team（報酬対象）
+	let stealIntent = {}
+	let fielderMeshes = []
+	let runnerMeshes = [null, null, null]
+	let batterMesh = null
+	let runnerPids = {}
+	let nameSeq = 0
+	let hudAt = 0
+	const helped = {}
+
+	// ---------------- 基本 ----------------
+	function active() {
+		return state === "playing"
+	}
+	function now() {
+		return U.now()
+	}
+	function bk() {
+		return top ? "red" : "blue"
+	}
+	function fk() {
+		return top ? "blue" : "red"
+	}
+	function sideOf(team) {
+		return team === "red" ? 1 : -1
+	}
+	function msgAll(fn, color) {
+		L_each(function (p) {
+			U.call("sendMessage", [p, fn(p), { color: color || "#ffffff" }])
+		})
+	}
+	function flashAll(option, fn, ms) {
+		L_each(function (p) {
+			U.flash(p, option, fn(p), ms)
+		})
+	}
+	function tname(team, pid) {
+		return team === "red" ? L(pid, "赤", "Red") : L(pid, "青", "Blue")
+	}
+	function posName(pos, pid) {
+		const n = POS_NAME[pos]
+		return n ? L(pid, n[0], n[1]) : L(pid, "おまかせ", "Auto")
+	}
+	function online(pid) {
+		return pid !== null && pid !== undefined && U.isPlayerOnline(pid)
+	}
+	function mname(m, pid) {
+		if (!m) return "-"
+		return m.pid ? Game.name(m.pid) : L(pid, m.nja, m.nen)
+	}
+	function abilLv(m, key) {
+		return m.pid ? Profile.abil(m.pid, key) : SKILL_LV[m.skill] || 3
+	}
+	function abilEffM(m, key) {
+		return Profile.eff(key, abilLv(m, key))
+	}
+	function stMax(m) {
+		return abilEffM(m, "stamina")
+	}
+	function memberAt(T, pos) {
+		for (let i = 0; i < T.members.length; i++) if (T.members[i].pos === pos) return T.members[i]
+		return null
+	}
+	function humans(T) {
+		return T.members.filter(function (m) {
+			return m.pid !== null
+		})
+	}
+	function humanCount() {
+		if (!teams) return 0
+		return humans(teams.red).length + humans(teams.blue).length
+	}
+	function memberOf(pid) {
+		if (!teams || pid === null || pid === undefined) return null
+		for (const k in teams) for (let i = 0; i < teams[k].members.length; i++) if (teams[k].members[i].pid === pid) return teams[k].members[i]
+		return null
+	}
+	function teamOf(pid) {
+		if (state === "countdown") return waiting.red.indexOf(pid) !== -1 ? "red" : waiting.blue.indexOf(pid) !== -1 ? "blue" : null
+		const m = memberOf(pid)
+		return m ? m.team : null
+	}
+	function isWaiting(pid) {
+		return state === "countdown" && (waiting.red.indexOf(pid) !== -1 || waiting.blue.indexOf(pid) !== -1)
+	}
+	function stat(pid) {
+		if (!mstats[pid]) mstats[pid] = { ab: 0, h: 0, hr: 0, rbi: 0, r: 0, bb: 0, k: 0, sb: 0, fine: 0, outs: 0, pk: 0 }
+		return mstats[pid]
+	}
+	function onBase(m) {
+		for (let i = 0; i < 3; i++) if (bases[i] && bases[i].m === m) return i
+		return -1
+	}
+
+	// ---------------- NPC ----------------
+	function npcRep(skill) {
+		const breaking = ["slider", "curve", "fork", "change", "cutter", "sinker", "shoot", "sff", "hslider", "kcurve", "twoseam", "cchange"]
+		const rep = ["straight"]
+		const n = 1 + skill
+		for (let i = 0; i < n; i++) {
+			const k = U.pick(breaking)
+			if (rep.indexOf(k) === -1) rep.push(k)
+		}
+		return rep
+	}
+	function npcMember(team, pos, skill) {
+		const nm = NPC_NAMES[nameSeq++ % NPC_NAMES.length]
+		const m = { team: team, pos: pos, pid: null, nja: nm[0], nen: nm[1], skill: skill, rep: npcRep(skill), stamina: 0, ip: 0 }
+		m.stamina = stMax(m)
+		return m
+	}
+	function npcSkill(soloLv) {
+		return soloLv || U.randInt(1, 4)
+	}
+
+	// ---------------- 参加・カウントダウン ----------------
+	function notReady(pid) {
+		U.call("sendMessage", [pid, L(pid, "⚾ 球場の準備中です（生成 ", "⚾ The stadium is still being built (") + Math.floor(Field.progress() * 100) + "%)", { color: "#ffd84a" }])
+	}
+	// ロビーのチームエリアに入った
+	function enterArea(pid, team) {
+		if (!Field.isReady()) return notReady(pid)
+		if (state === "playing") return joinMid(pid, team)
+		if (state === "ending") return
+		if (Game.freeBatter() === pid || Pitching.human() === pid) Game.leaveRole(pid, true)
+		const other = team === "red" ? "blue" : "red"
+		const i = waiting[other].indexOf(pid)
+		if (i !== -1) waiting[other].splice(i, 1)
+		if (waiting[team].indexOf(pid) !== -1) return
+		if (waiting[team].length >= MC.MAX_HUMANS) {
+			U.call("sendMessage", [pid, L(pid, "⚾ このチームは満員です（9人）", "⚾ This team is full (9)"), { color: "#ff9f9f" }])
+			return
+		}
+		waiting[team].push(pid)
+		UI.setRole(pid, "team")
+		if (state === "idle") {
+			state = "countdown"
+			cdEnd = now() + MC.COUNTDOWN_MS
+			cdLastSec = -1
+		}
+		msgAll(function (p) {
+			return "⚾ " + Game.name(pid) + L(p, " が" + tname(team, p) + "チームにエントリー！（赤 ", " joined " + tname(team, p) + " (Red ") + waiting.red.length + L(p, "人 / 青 ", " / Blue ") + waiting.blue.length + L(p, "人）", ")")
+		}, team === "red" ? "#ff7b7b" : "#7bb8ff")
+		U.call("sendMessage", [pid, L(pid, "⏱ まもなく試合開始！ 待っている間はミニゲームで遊べます。希望ポジション・守備モードは [B] で設定", "⏱ The match starts soon! Play minigames while you wait. Set your position / fielding mode with [B]"), { color: "#ffd84a" }])
+		UI.refreshAllHud()
+	}
+	function tickCountdown(t) {
+		for (const k in waiting) waiting[k] = waiting[k].filter(online)
+		const n = waiting.red.length + waiting.blue.length
+		if (n === 0) {
+			state = "idle"
+			UI.refreshAllHud()
+			return
+		}
+		const sec = Math.max(0, Math.ceil((cdEnd - t) / 1000))
+		if (sec !== cdLastSec) {
+			cdLastSec = sec
+			L_each(function (p) {
+				const r = UI.role(p)
+				if (isWaiting(p) || r === "none") U.flash(p, "middleTextUpper", L(p, "⚾ 試合開始まで ", "⚾ Match starts in ") + sec + L(p, " 秒（赤 ", "s (Red ") + waiting.red.length + L(p, "人 / 青 ", " / Blue ") + waiting.blue.length + L(p, "人）", ")"), 1100)
+			})
+			if (sec === 10 || sec === 5) msgAll(function (p) {
+				return L(p, "⏱ 試合開始まで " + sec + " 秒！ ロビーの赤/青エリアで途中参加もOK", "⏱ " + sec + "s to the first pitch! Step on the red/blue area to join")
+			}, "#ffd84a")
+			UI.refreshAllHud()
+		}
+		if (t >= cdEnd) startMatch()
+	}
+
+	// ---------------- チーム編成 ----------------
+	function makeTeam(key, pids, soloLv) {
+		const T = { key: key, members: [], lineup: [], idx: 0, relief: 0, joinOrder: [] }
+		for (let i = 0; i < POS.length; i++) T.members.push(npcMember(key, POS[i], npcSkill(soloLv)))
+		for (let j = 0; j < pids.length; j++) assignHuman(T, pids[j])
+		buildLineup(T)
+		return T
+	}
+	function assignHuman(T, pid) {
+		const pref = Profile.get(pid).pos
+		let m = null
+		if (pref !== "auto") {
+			const pm = memberAt(T, pref)
+			if (pm && pm.pid === null) m = pm
+		}
+		for (let i = 0; !m && i < AUTO_ORDER.length; i++) {
+			const c = memberAt(T, AUTO_ORDER[i])
+			if (c.pid === null && c !== cur && onBase(c) === -1) m = c
+		}
+		if (!m) return null
+		m.pid = pid
+		m.stamina = stMax(m)
+		m.ip = 0
+		T.joinOrder.push(m)
+		part[pid] = T.key
+		stat(pid)
+		return m
+	}
+	// 打順：プレイヤー（参加順）→ 補充NPC で最低 MIN_LINEUP 人
+	function buildLineup(T) {
+		const lu = []
+		for (let i = 0; i < T.joinOrder.length; i++) if (T.joinOrder[i].pid !== null) lu.push(T.joinOrder[i])
+		for (let j = 0; j < NPC_LINEUP.length && lu.length < MC.MIN_LINEUP; j++) {
+			const m = memberAt(T, NPC_LINEUP[j])
+			if (lu.indexOf(m) === -1) lu.push(m)
+		}
+		T.lineup = lu
+	}
+
+	function startMatch() {
+		const all = waiting.red.concat(waiting.blue)
+		Game.clearForMatch()
+		const soloLv = all.length === 1 ? Profile.get(all[0]).npcLv : 0
+		mstats = {}
+		part = {}
+		stealIntent = {}
+		nameSeq = U.randInt(0, NPC_NAMES.length - 1)
+		teams = { red: makeTeam("red", waiting.red, soloLv), blue: makeTeam("blue", waiting.blue, soloLv) }
+		waiting = { red: [], blue: [] }
+		state = "playing"
+		inning = 1
+		top = true
+		score = { red: 0, blue: 0 }
+		line = { red: [], blue: [] }
+		cur = null
+		pending = null
+		changing = false
+		msgAll(function (p) {
+			return L(p, "⚾ プレイボール！ 5回制（3回以降10点差コールド / 同点なら7回までタイブレーク）", "⚾ Play ball! 5 innings (10-run rule after 3 / tie-break up to the 7th)")
+		}, "#ffd84a")
+		if (soloLv)
+			msgAll(function (p) {
+				return L(p, "🤖 NPCの強さ: ", "🤖 NPC level: ") + L(p, SKILL_NAME[soloLv][0], SKILL_NAME[soloLv][1])
+			}, "#bbbbbb")
+		else
+			msgAll(function (p) {
+				return L(p, "🤖 補充NPCの強さはランダムです", "🤖 Fill-in NPCs have random strength")
+			}, "#bbbbbb")
+		for (const k in teams) announceLineup(teams[k])
+		flashAll("middleTextUpper", function (p) {
+			return L(p, "プレイボール！", "Play ball!")
+		}, 1800)
+		setupHalf()
+		nextAt = now() + 1800
+	}
+	function announceLineup(T) {
+		const ids = humans(T).map(function (m) {
+			return m.pid
+		})
+		for (let i = 0; i < ids.length; i++) {
+			const p = ids[i]
+			const m = memberOf(p)
+			U.call("sendMessage", [p, "📋 " + tname(T.key, p) + L(p, "チーム  あなたは ", " team - you play ") + posName(m.pos, p) + L(p, "（打順 ", " (batting #") + (T.lineup.indexOf(m) + 1) + L(p, "番）", ")"), { color: T.key === "red" ? "#ff7b7b" : "#7bb8ff" }])
+			U.call("sendMessage", [p, L(p, "打順: ", "Order: ") + T.lineup.map(function (x, j) {
+				return (j + 1) + "." + mname(x, p) + "(" + posName(x.pos, p) + ")"
+			}).join(" "), { color: "#dddddd" }])
+		}
+	}
+
+	// 試合中の途中参加
+	function joinMid(pid, team) {
+		const already = memberOf(pid)
+		if (already) {
+			if (already.team !== team) U.call("sendMessage", [pid, L(pid, "⚾ 試合中はチームを変えられません", "⚾ You can't switch teams during a match"), { color: "#ff9f9f" }])
+			return
+		}
+		const T = teams[team]
+		if (humans(T).length >= MC.MAX_HUMANS) {
+			U.call("sendMessage", [pid, L(pid, "⚾ このチームは満員です（9人）", "⚾ This team is full (9)"), { color: "#ff9f9f" }])
+			return
+		}
+		if (Game.freeBatter() === pid || Pitching.human() === pid) Game.leaveRole(pid, true)
+		if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
+		const m = assignHuman(T, pid)
+		if (!m) return
+		if (T.lineup.indexOf(m) === -1) {
+			let j = -1
+			for (let i = 0; i < T.lineup.length && j === -1; i++) {
+				const x = T.lineup[i]
+				if (x.pid === null && x !== cur && onBase(x) === -1) j = i
+			}
+			if (j !== -1) T.lineup[j] = m
+			else T.lineup.push(m)
+		}
+		UI.setRole(pid, "team")
+		msgAll(function (p) {
+			return "⚾ " + Game.name(pid) + L(p, " が" + tname(team, p) + "チームに途中参加！（" + posName(m.pos, p) + "）", " joined " + tname(team, p) + " mid-game! (" + posName(m.pos, p) + ")")
+		}, team === "red" ? "#ff7b7b" : "#7bb8ff")
+		U.call("sendMessage", [pid, L(pid, "あなたの打順: ", "Your batting slot: #") + (T.lineup.indexOf(m) + 1) + L(pid, "番 / 守備: ", " / position: ") + posName(m.pos, pid), { color: "#ffd84a" }])
+		if (team === fk() && !changing) {
+			if (m.pos === "P") ensurePitcher()
+			else placeHumanFielder(m)
+			refreshFielderMeshes()
+		} else Game.tp(pid, Field.bench(sideOf(team)))
+		UI.refreshAllHud()
+	}
+
+	// 抜ける（[X] / ロビーへ / 観戦席）: 試合中ならNPCに引き継ぐ
+	function leave(pid, silent) {
+		if (isWaiting(pid)) {
+			for (const k in waiting) {
+				const i = waiting[k].indexOf(pid)
+				if (i !== -1) waiting[k].splice(i, 1)
+			}
+			UI.setRole(pid, "none")
+			U.call("sendMessage", [pid, L(pid, "エントリーを取り消しました", "Entry cancelled"), { color: "#bbbbbb" }])
+			return
+		}
+		const m = memberOf(pid)
+		if (!m) return
+		delete part[pid]
+		toNpc(m, pid)
+		Game.restoreMove(pid)
+		UI.setRole(pid, "none")
+		if (!silent) Game.teleportLobby(pid)
+	}
+	function onLeave(pid) {
+		if (isWaiting(pid)) {
+			for (const k in waiting) {
+				const i = waiting[k].indexOf(pid)
+				if (i !== -1) waiting[k].splice(i, 1)
+			}
+			return
+		}
+		const m = memberOf(pid)
+		if (!m) return
+		delete part[pid]
+		toNpc(m, pid)
+	}
+	// プレイヤーのポジション・打順を NPC が引き継ぐ
+	function toNpc(m, pid) {
+		const nm = Game.name(pid)
+		m.pid = null
+		m.nja = nm + "(NPC)"
+		m.nen = nm + "(NPC)"
+		m.skill = 2
+		m.rep = npcRep(2)
+		delete stealIntent[pid]
+		delete runnerPids[pid]
+		msgAll(function (p) {
+			return "🤖 " + nm + L(p, " が抜けたので、" + posName(m.pos, p) + "と打順はNPCが引き継ぎます", " left - an NPC takes over " + posName(m.pos, p) + " and the batting slot")
+		}, "#bbbbbb")
+		if (Batting.batter() === pid) Batting.exit(pid)
+		if (cur === m) showNpcBatter()
+		if (Pitching.human() === pid) Pitching.clearHuman()
+		if (pending && (pending.pid === pid || pending.throwBy === pid)) finishPending(pending.res)
+		if (pending && pending.pids) pending.pids = pending.pids.filter(function (x) {
+			return x !== pid
+		})
+		if (humanCount() === 0) {
+			endGame("abandon")
+			return
+		}
+		if (!changing) refreshFielderMeshes()
+		refreshRunners()
+		UI.refreshAllHud()
+	}
+
+	// ---------------- 守備位置・メッシュ ----------------
+	function fielderSpot(pos) {
+		const hm = Field.home()
+		if (pos === "C") return [hm[0] + 2.4, hm[1], hm[2] - 2.8]
+		const fs = CFG.FIELDERS
+		for (let i = 0; i < fs.length; i++) {
+			if (fs[i].pos !== pos) continue
+			const a = U.deg2rad(fs[i].angle)
+			return [hm[0] + fs[i].dist * Math.sin(a), hm[1], hm[2] + fs[i].dist * Math.cos(a)]
+		}
+		return hm
+	}
+	function placeHumanFielder(m) {
+		if (!online(m.pid) || m.pos === "P") return
+		if (Minigames.activeOf(m.pid)) Minigames.stop(m.pid, true)
+		if (Batting.batter() === m.pid) Batting.exit(m.pid)
+		Game.restoreMove(m.pid)
+		Game.tp(m.pid, fielderSpot(m.pos))
+		UI.setRole(m.pid, "fielder")
+		if (!helped["f" + m.pid]) {
+			helped["f" + m.pid] = true
+			const B = Profile.get(m.pid).fmode === "B"
+			U.call("sendMessage", [m.pid, B ? L(m.pid, "🧤 守備モードB: 打球に走り寄って捕球！ ゴロを捕ったらクリックで一塁へ送球", "🧤 Fielding mode B: run to the ball to catch it! After fielding a grounder, click to throw to first") : L(m.pid, "🧤 守備モードA: 守備は自動。「ファインプレーチャンス！」が出たらすぐクリック！", "🧤 Fielding mode A: fielding is automatic. Click fast when 'Fine play chance!' appears!"), { color: "#9fd3ff" }])
+		}
+	}
+	function mkPerson(pos, name) {
+		const id = U.call("attemptCreateMeshEntity", ["Person", { size: 1, pose: "standing" }, name || ""], null)
+		if (id === null || id === undefined) return null
+		U.call("setPosition", [id, pos[0], pos[1], pos[2]])
+		U.call("setEntityRotation", [id, 0, Math.PI, 0])
+		return id
+	}
+	function delMesh(id) {
+		if (id !== null && id !== undefined) U.call("deleteEntity", [id])
+	}
+	function refreshFielderMeshes() {
+		for (let i = 0; i < fielderMeshes.length; i++) delMesh(fielderMeshes[i])
+		fielderMeshes = []
+		if (!active() || !teams) return
+		const F = teams[fk()]
+		for (let i = 0; i < F.members.length; i++) {
+			const m = F.members[i]
+			if (m.pid !== null || m.pos === "P" || m.pos === "C") continue // 投手はCPU投手メッシュ、捕手は打者視点のじゃまになるので出さない
+			const id = mkPerson(fielderSpot(m.pos), m.nja + " (" + m.pos + ")")
+			if (id !== null) fielderMeshes.push(id)
+		}
+	}
+	function showNpcBatter() {
+		hideNpcBatter()
+		if (!cur || cur.pid !== null) return
+		batterMesh = mkPerson(Field.batterStand(1), cur.nja)
+	}
+	function hideNpcBatter() {
+		delMesh(batterMesh)
+		batterMesh = null
+	}
+	// 走者：人間は塁へテレポート（役割 runner）、NPC はメッシュ
+	function refreshRunners() {
+		const nowOn = {}
+		for (let i = 0; i < 3; i++) {
+			const r = bases[i]
+			delMesh(runnerMeshes[i])
+			runnerMeshes[i] = null
+			if (!r || !active()) continue
+			const bp = Field.basePos(i)
+			if (r.m.pid !== null && online(r.m.pid)) {
+				nowOn[r.m.pid] = true
+				if (Minigames.activeOf(r.m.pid)) Minigames.stop(r.m.pid, true)
+				Game.tp(r.m.pid, [bp[0], bp[1] + 0.6, bp[2]])
+				if (UI.role(r.m.pid) !== "runner") {
+					UI.setRole(r.m.pid, "runner")
+					U.call("sendMessage", [r.m.pid, L(r.m.pid, "🏃 出塁！ [G]盗塁する / [V]盗塁しない を選ぶだけ。進塁・帰塁は自動です", "🏃 You're on base! Just choose [G] steal / [V] stay. Running is automatic."), { color: "#ffd84a" }])
+				}
+			} else runnerMeshes[i] = mkPerson([bp[0], bp[1] + 0.5, bp[2]], r.m.nja)
+		}
+		for (const pid in runnerPids) {
+			if (nowOn[pid]) continue
+			delete stealIntent[pid]
+			if (online(pid) && UI.role(pid) === "runner") {
+				UI.setRole(pid, "team")
+				const m = memberOf(pid)
+				if (m && cur !== m) Game.tp(pid, Field.bench(sideOf(m.team)))
+			}
+		}
+		runnerPids = nowOn
+	}
+	function clearMeshes() {
+		for (let i = 0; i < fielderMeshes.length; i++) delMesh(fielderMeshes[i])
+		fielderMeshes = []
+		for (let j = 0; j < 3; j++) {
+			delMesh(runnerMeshes[j])
+			runnerMeshes[j] = null
+		}
+		hideNpcBatter()
+	}
+
+	// ---------------- 投手 ----------------
+	function ensurePitcher() {
+		if (!active() || !teams) return
+		const pm = memberAt(teams[fk()], "P")
+		const h = Pitching.human()
+		if (pm.pid !== null && online(pm.pid)) {
+			if (h === pm.pid) return
+			if (h !== null) releaseHumanPitcher(h)
+			if (Minigames.activeOf(pm.pid)) Minigames.stop(pm.pid, true)
+			if (Batting.batter() === pm.pid) Batting.exit(pm.pid)
+			Pitching.abort()
+			Pitching.setHuman(pm.pid)
+			Game.tp(pm.pid, Field.pitcherStand())
+			U.call("setClientOptions", [pm.pid, { speedMultiplier: 0, jumpAmount: 0, canChange: false }])
+			U.call("setCameraDirection", [pm.pid, [0, -0.08, -1]])
+			UI.setRole(pm.pid, "pitcher")
+			if (!helped["p" + pm.pid]) {
+				helped["p" + pm.pid] = true
+				UI.showPitcherHelp(pm.pid)
+				U.call("sendMessage", [pm.pid, L(pm.pid, "💪 スタミナが減ると球速・コントロール・変化量が落ちます（HUDのゲージ）", "💪 As stamina drops, velocity, control and break get worse (see the HUD gauge)"), { color: "#ffb36b" }])
+			}
+		} else if (h !== null) releaseHumanPitcher(h)
+	}
+	function releaseHumanPitcher(h) {
+		Pitching.abort()
+		Pitching.clearHuman()
+		Game.restoreMove(h)
+		const m = memberOf(h)
+		if (m && m.team === fk() && !changing) placeHumanFielder(m)
+		else if (online(h)) UI.setRole(h, m ? "team" : "none")
+	}
+	// 投手交代：投手希望の人間が複数いれば、イニングの区切りやスタミナ低下で交代
+	function autoPitcherChange(F, boundary) {
+		const pm = memberAt(F, "P")
+		const ratio = pm.stamina / stMax(pm)
+		const cands = F.members.filter(function (m) {
+			return m !== pm && m.pid !== null && online(m.pid) && Profile.get(m.pid).pos === "P"
+		})
+		if (cands.length > 0) {
+			const need = ratio <= MC.STAMINA_SWAP || pm.pid === null || (boundary && (ratio < 0.6 || pm.ip >= 2))
+			if (!need) return false
+			let best = null
+			for (let i = 0; i < cands.length; i++) {
+				const r = cands[i].stamina / stMax(cands[i])
+				if (!best || r > best.r) best = { m: cands[i], r: r }
+			}
+			if (pm.pid !== null && best.r < ratio + 0.1) return false
+			const np = best.m
+			const oldPos = np.pos
+			np.pos = "P"
+			pm.pos = oldPos
+			np.ip = 0
+			msgAll(function (p) {
+				return "🔄 " + tname(F.key, p) + L(p, " 投手交代: ", " pitching change: ") + mname(pm, p) + " → " + mname(np, p) + L(p, "（スタミナ ", " (stamina ") + Math.round(best.r * 100) + "%)"
+			}, "#ffd84a")
+			if (F.key === fk() && !changing) {
+				ensurePitcher()
+				if (pm.pid !== null) placeHumanFielder(pm)
+				refreshFielderMeshes()
+			}
+			return true
+		}
+		if (pm.pid === null && ratio <= MC.NPC_RELIEF) {
+			const nm = NPC_NAMES[nameSeq++ % NPC_NAMES.length]
+			const old = { ja: pm.nja, en: pm.nen }
+			pm.nja = nm[0]
+			pm.nen = nm[1]
+			pm.rep = npcRep(pm.skill)
+			pm.stamina = stMax(pm)
+			pm.ip = 0
+			F.relief++
+			msgAll(function (p) {
+				return "🔄 " + tname(F.key, p) + L(p, " 投手交代（リリーフ）: " + old.ja + " → " + pm.nja, " relief pitcher: " + old.en + " → " + pm.nen)
+			}, "#ffd84a")
+			return true
+		}
+		return false
+	}
+	// スタミナによる補正（0〜1 の疲労度 f）
+	function tired() {
+		if (!teams) return 0
+		const pm = memberAt(teams[fk()], "P")
+		const r = pm.stamina / stMax(pm)
+		return r >= MC.STAMINA_LOW ? 0 : U.clamp((MC.STAMINA_LOW - r) / MC.STAMINA_LOW, 0, 1)
+	}
+	function pitchMods() {
+		const f = tired()
+		return { speed: MC.TIRED_SPEED * f, brk: 1 - MC.TIRED_BREAK * f, scatter: 1 + (MC.TIRED_SCATTER - 1) * f, strike: -0.25 * f, f: f }
+	}
+	function adjustPitch(def) {
+		const pm = memberAt(teams[fk()], "P")
+		const mo = pitchMods()
+		return Pitches.adjust(def, abilEffM(pm, "velo") + mo.speed, mo.brk)
+	}
+	function cpuPitchDef() {
+		const pm = memberAt(teams[fk()], "P")
+		return Pitches.get(U.pick(pm.rep || ["straight"])) || Pitches.get("straight")
+	}
+	function cpuStrikeRate() {
+		const pm = memberAt(teams[fk()], "P")
+		const ctl = abilLv(pm, "control")
+		return U.clamp(0.5 + ctl * 0.03 + pitchMods().strike + (balls === 3 ? 0.12 : 0), 0.25, 0.85)
+	}
+
+	// ---------------- イニング進行 ----------------
+	function setupHalf() {
+		outs = 0
+		balls = 0
+		strikes = 0
+		bases = [null, null, null]
+		cur = null
+		pending = null
+		const B = teams[bk()]
+		const F = teams[fk()]
+		line[bk()].push(0)
+		// 延長タイブレーク：無死一・二塁から（直前の2人が走者）
+		if (inning > MC.INNINGS) {
+			const n = B.lineup.length
+			bases[1] = { m: B.lineup[(B.idx - 2 + n * 2) % n] }
+			bases[0] = { m: B.lineup[(B.idx - 1 + n * 2) % n] }
+		}
+		autoPitcherChange(F, true)
+		// 攻撃側の人間はベンチへ（自由に行動＝ミニゲームOK）
+		const hb = humans(B)
+		for (let i = 0; i < hb.length; i++) {
+			const p = hb[i].pid
+			if (!online(p)) continue
+			if (Pitching.human() === p) releaseHumanPitcher(p)
+			if (Batting.batter() === p) Batting.exit(p)
+			Game.restoreMove(p)
+			if (onBase(hb[i]) !== -1) continue
+			UI.setRole(p, "team")
+			if (!Minigames.activeOf(p)) Game.tp(p, Field.bench(sideOf(B.key)))
+			U.call("sendMessage", [p, L(p, "🏏 攻撃中！ 打順が来るまでミニゲームで遊べます（近づいたらネクストサークルへ移動）", "🏏 Your team is batting! Play minigames until your turn (you'll be moved to the on-deck circle)"), { color: "#9fd3ff" }])
+		}
+		// 守備側の人間は守備位置へ
+		const hf = humans(F)
+		for (let j = 0; j < hf.length; j++) placeHumanFielder(hf[j])
+		ensurePitcher()
+		refreshFielderMeshes()
+		refreshRunners()
+		const tb = inning > MC.INNINGS
+		flashAll("middleTextUpper", function (p) {
+			return inning + L(p, top ? "回表 " : "回裏 ", top ? " Top " : " Bottom ") + tname(bk(), p) + L(p, "の攻撃", " batting") + (tb ? L(p, "（タイブレーク 無死一・二塁）", " (tie-break: runners on 1st & 2nd)") : "")
+		}, 2200)
+		Field.setScoreboard(score.red, score.blue, inning, top)
+		updateBoard()
+	}
+	function nextBatter() {
+		if (!active() || cur || pending || changing) return
+		const B = teams[bk()]
+		const n = B.lineup.length
+		const m = B.lineup[B.idx % n]
+		// 打順の選手が塁上にいる（打順4人の時など）→ 代走NPCに交代
+		const ob = onBase(m)
+		if (ob !== -1) bases[ob] = { m: { team: B.key, pid: null, nja: L(null, "代走", "PR"), nen: "PR", skill: 2, pos: "PR" }, courtesy: true }
+		cur = m
+		paSeq++
+		balls = 0
+		strikes = 0
+		refreshRunners()
+		if (m.pid !== null && online(m.pid)) {
+			hideNpcBatter()
+			if (Minigames.activeOf(m.pid)) Minigames.stop(m.pid, true)
+			Batting.enter(m.pid)
+			UI.setRole(m.pid, "batter")
+			if (!helped["b" + m.pid]) {
+				helped["b" + m.pid] = true
+				UI.showBatterHelp(m.pid)
+			}
+		} else showNpcBatter()
+		ensurePitcher()
+		Pitching.scheduleNext(CFG.PITCH.FIRST_PITCH_MS)
+		const no = (B.idx % n) + 1
+		flashAll("middleTextUpper", function (p) {
+			return no + L(p, "番 ", ". ") + mname(m, p) + "（" + tname(B.key, p) + " " + posName(m.pos, p) + "）"
+		}, 1500)
+		// ネクストバッター（打順が近づいたら案内）
+		const nx = B.lineup[(B.idx + 1) % n]
+		if (nx !== m && nx.pid !== null && online(nx.pid) && onBase(nx) === -1) {
+			if (Minigames.activeOf(nx.pid)) Minigames.stop(nx.pid, true)
+			Game.tp(nx.pid, Field.onDeck(sideOf(B.key)))
+			UI.setRole(nx.pid, "team")
+			U.flash(nx.pid, "middleTextLower", L(nx.pid, "ネクストバッター！ サークルで準備", "On deck! Get ready in the circle"), 2200)
+		}
+		const nx2 = B.lineup[(B.idx + MC.ON_DECK_WARN) % n]
+		if (n > 2 && nx2 !== m && nx2 !== nx && nx2.pid !== null && online(nx2.pid)) U.call("sendMessage", [nx2.pid, L(nx2.pid, "⏳ もうすぐ打順です（あと2人）", "⏳ You're up soon (2 batters away)"), { color: "#ffd84a" }])
+		updateBoard()
+	}
+	function endPA(delay, keepIdx) {
+		const m = cur
+		cur = null
+		hideNpcBatter()
+		const B = teams[bk()]
+		if (!keepIdx) B.idx = (B.idx + 1) % B.lineup.length
+		balls = 0
+		strikes = 0
+		if (m && m.pid !== null && Batting.batter() === m.pid) {
+			Batting.exit(m.pid)
+			if (onBase(m) === -1 && online(m.pid)) {
+				UI.setRole(m.pid, "team")
+				Game.tp(m.pid, Field.bench(sideOf(m.team)))
+			}
+		}
+		refreshRunners()
+		if (m && m.pid) Profile.save(m.pid)
+		if (checkWalkOff()) return
+		if (outs >= 3) {
+			endHalf()
+			return
+		}
+		autoPitcherChange(teams[fk()], false)
+		nextAt = now() + delay
+		updateBoard()
+	}
+	function endHalf() {
+		const F = teams[fk()]
+		memberAt(F, "P").ip++
+		changing = true
+		cur = null
+		Field.setScoreboard(score.red, score.blue, inning, top)
+		const over = checkEndAfterHalf()
+		if (over) {
+			U.after(1500, function () {
+				if (state === "playing") endGame(over)
+			})
+			return
+		}
+		U.after(700, function () {
+			flashAll("middleTextUpper", function (p) {
+				return L(p, "スリーアウト！ チェンジ", "Three outs! Change sides")
+			}, 1600)
+		})
+		U.after(MC.CHANGE_MS, function () {
+			if (state !== "playing") return
+			if (top) top = false
+			else {
+				inning++
+				top = true
+			}
+			changing = false
+			setupHalf()
+			nextAt = now() + 900
+		})
+	}
+	function checkEndAfterHalf() {
+		const r = score.red,
+			b = score.blue
+		if (top) {
+			if (inning >= MC.INNINGS && b > r) return "win" // 裏の攻撃は不要
+			if (inning > MC.COLD_FROM && b - r >= MC.COLD_DIFF) return "cold"
+		} else {
+			if (inning >= MC.COLD_FROM && inning < MC.INNINGS && Math.abs(r - b) >= MC.COLD_DIFF) return "cold"
+			if (inning >= MC.INNINGS) {
+				if (r !== b) return "win"
+				if (inning >= MC.LAST_INNING) return "draw"
+			}
+		}
+		return null
+	}
+	function checkWalkOff() {
+		if (!top && inning >= MC.INNINGS && score.blue > score.red) {
+			changing = true
+			U.after(1800, function () {
+				if (state === "playing") endGame("walkoff")
+			})
+			return true
+		}
+		return false
+	}
+
+	// ---------------- 投球の瞬間 ----------------
+	function onRelease(live) {
+		if (!active() || live.paId !== paSeq || !cur) return
+		const pm = memberAt(teams[fk()], "P")
+		pm.stamina = Math.max(0, pm.stamina - MC.STAMINA_PER_PITCH * (0.75 + (live.traj.kmh - 100) / 160))
+		if (pm.pid && pm.stamina / stMax(pm) < MC.STAMINA_LOW && !pm.warned) {
+			pm.warned = true
+			U.call("sendMessage", [pm.pid, L(pm.pid, "😓 スタミナ低下！ 球速・コントロール・変化量が落ちています", "😓 You're getting tired! Velocity, control and break are dropping"), { color: "#ff9f4a" }])
+		}
+		if (pm.stamina / stMax(pm) >= MC.STAMINA_LOW) pm.warned = false
+		// 盗塁（先の走者から）
+		live.steals = []
+		for (let i = 1; i >= 0; i--) {
+			const r = bases[i]
+			if (!r || r.m.pid === null || !stealIntent[r.m.pid]) continue
+			const ahead = bases[i + 1]
+			if (ahead && live.steals.indexOf(i + 1) === -1) continue
+			live.steals.push(i)
+			flashAll("middleTextLower", function (p) {
+				return "🏃 " + mname(r.m, p) + L(p, " スタート！ 盗塁！", " is running! Steal attempt!")
+			}, 1200)
+		}
+		if (cur.pid === null) planNpcSwing(live)
+		if (now() - hudAt > 300) {
+			hudAt = now()
+			UI.refreshAllHud()
+		}
+	}
+	// NPC 打者：コース・球種・能力からスイングとミートを決め、到達時刻に振る
+	function planNpcSwing(live) {
+		const m = cur
+		const lvC = abilLv(m, "contact")
+		const lvP = abilLv(m, "power")
+		const a = live.traj.arrive
+		const z = Field.zone()
+		const tol = CFG.ZONE.BALL_TOLERANCE + CFG.BALL.SIZE / 2
+		const inZone = a[0] >= z.left - tol && a[0] <= z.right + tol && a[1] >= z.bottom - tol && a[1] <= z.top + tol
+		let pSwing = inZone ? 0.62 + 0.035 * lvC : 0.32 - 0.03 * lvC
+		if (strikes === 2) pSwing += inZone ? 0.25 : 0.12
+		if (balls === 3 && !inZone) pSwing -= 0.12
+		if (Math.random() >= pSwing) return
+		const def = live.def
+		const diff = Math.max(0, (live.traj.kmh - 125) / 60) + (Math.abs(def.h) + Math.abs(def.v)) * 0.12 + (def.wob ? 0.2 : 0) + (inZone ? 0 : 0.35) + (def.tired ? -0.15 : 0)
+		const contact = Math.random() < U.clamp(0.55 + 0.055 * lvC - diff * 0.35, 0.12, 0.93)
+		const pa = paSeq
+		U.after(Math.max(0, live.arriveAt - now()), function () {
+			if (!active() || paSeq !== pa || Pitching.getLive() !== live) return
+			if (!contact) return Batting.npcSwing(null)
+			const sp = 1 - lvC * 0.07
+			const e = U.rand(-1, 1) * CFG.BAT.HIT_WINDOW_MS * 0.75 * sp
+			const dxn = U.rand(-0.85, 0.85) * sp
+			const dyn = U.rand(-0.85, 0.85) * sp
+			const r = Math.sqrt(dxn * dxn + dyn * dyn)
+			Batting.npcSwing({ e: e, dxn: dxn, dyn: dyn, r: r, core: r <= CFG.BAT.CORE_R && Math.abs(e) <= CFG.BAT.JUST_MS * 1.5, power: Math.random() < 0.15 + 0.04 * lvP, timingText: "", vMult: Profile.eff("power", lvP) })
+		})
+	}
+
+	// ---------------- 結果 ----------------
+	function tellAll(option, fn, ms) {
+		flashAll(option, fn, ms)
+	}
+	function pitchLine(live, p) {
+		const pm = memberAt(teams[fk()], "P")
+		return Pitches.nameOf(live.def, p) + "  " + live.traj.kmh + "km/h" + (live.def.tired ? L(p, "（疲労）", " (tired)") : "") + "  " + mname(pm, p)
+	}
+	function resolveSteals(live, outcome) {
+		const st = live.steals || []
+		const F = teams[fk()]
+		const c = memberAt(F, "C")
+		for (let k = 0; k < st.length; k++) {
+			const i = st[k]
+			const r = bases[i]
+			if (!r || bases[i + 1]) continue
+			delete stealIntent[r.m.pid]
+			let p = MC.STEAL_BASE + (abilLv(r.m, "speed") - 2) * 0.06 - (abilLv(c, "control") - 3) * 0.02 - (live.traj.kmh - 135) / 300 + (outcome === "ball" ? 0.04 : 0)
+			if (i === 1) p -= 0.08
+			p = U.clamp(p, 0.15, 0.92)
+			bases[i] = null
+			if (Math.random() < p) {
+				bases[i + 1] = r
+				if (r.m.pid) {
+					stat(r.m.pid).sb++
+					Profile.stats(r.m.pid).sb++
+				}
+				tellAll("middleTextLower", function (pp) {
+					return "🏃 " + mname(r.m, pp) + L(pp, " 盗塁成功！", " steals " + (i === 0 ? "second!" : "third!"))
+				}, 1500)
+			} else {
+				outs++
+				if (c.pid) stat(c.pid).outs++
+				tellAll("middleTextLower", function (pp) {
+					return "❌ " + mname(r.m, pp) + L(pp, " 盗塁失敗… アウト", " caught stealing - out")
+				}, 1500)
+			}
+		}
+	}
+	function onPitchResult(live, outcome) {
+		if (!active() || live.paId !== paSeq || !cur) {
+			Pitching.scheduleNext(CFG.PITCH.NEXT_PITCH_MS)
+			return
+		}
+		const bm = cur
+		const pp = live.pitcherId
+		tellAll("middleTextLower", function (p) {
+			return pitchLine(live, p)
+		}, 1500)
+		resolveSteals(live, outcome)
+		if (outs >= 3) {
+			refreshRunners()
+			endPA(CFG.MATCH.PA_GAP_MS, true)
+			return
+		}
+		let paOver = false
+		if (outcome === "ball") {
+			balls++
+			if (balls >= 4) {
+				const runs = forceAdvance(bm)
+				if (bm.pid) {
+					stat(bm.pid).bb++
+					Profile.stats(bm.pid).bb++
+					stat(bm.pid).rbi += runs
+				}
+				tellAll("middleTextUpper", function (p) {
+					return L(p, "フォアボール", "Ball four - walk")
+				}, 1400)
+				addRuns(runs)
+				paOver = true
+			} else
+				tellAll("middleTextUpper", function (p) {
+					return L(p, "ボール", "Ball")
+				}, 800)
+		} else {
+			strikes++
+			const S = CFG.SOUNDS.STRIKE
+			if (bm.pid) U.call("playSound", [bm.pid, S[0], S[1], S[2]])
+			if (strikes >= 3) {
+				outs++
+				if (bm.pid) {
+					stat(bm.pid).ab++
+					stat(bm.pid).k++
+					const ps = Profile.stats(bm.pid)
+					ps.ab++
+					ps.k++
+					Profile.onAttempt(bm.pid, false)
+				}
+				if (pp) {
+					stat(pp).pk++
+					stat(pp).outs++
+					Profile.stats(pp).pk++
+					Profile.onAttempt(pp, true)
+				}
+				const K = CFG.SOUNDS.STRIKEOUT
+				U.call("broadcastSound", [K[0], K[1], K[2], { playerIdOrPos: Field.home(), maxHearDist: 80, refDistance: 10 }])
+				tellAll("middleTextUpper", function (p) {
+					return outcome === "swinging" ? L(p, "空振り三振！", "Strikeout swinging!") : L(p, "見逃し三振！", "Called strike three!")
+				}, 1400)
+				paOver = true
+			} else
+				tellAll("middleTextUpper", function (p) {
+					return outcome === "swinging" ? L(p, "空振り！ストライク", "Swinging strike") : L(p, "ストライク！", "Strike!")
+				}, 800)
+		}
+		if (paOver) endPA(MC.PA_GAP_MS)
+		else {
+			refreshRunners()
+			Pitching.scheduleNext(CFG.PITCH.NEXT_PITCH_MS)
+			updateBoard()
+		}
+	}
+	// 四球：押し出しの分だけ進塁
+	function forceAdvance(bm) {
+		let runs = 0
+		const r0 = { m: bm }
+		if (bases[0]) {
+			if (bases[1]) {
+				if (bases[2]) {
+					runs++
+					scored(bases[2])
+				}
+				bases[2] = bases[1]
+			}
+			bases[1] = bases[0]
+		}
+		bases[0] = r0
+		return runs
+	}
+	function scored(r) {
+		if (r && r.m && r.m.pid) stat(r.m.pid).r++
+	}
+	function speedBonus(r) {
+		return (abilLv(r.m, "speed") - 2) * 0.05
+	}
+	// 安打の自動走塁（足の速さで1つ余分に進むことも）
+	function hitAdvance(n, bm) {
+		let runs = 0
+		const nb = [null, null, null]
+		for (let i = 2; i >= 0; i--) {
+			const r = bases[i]
+			if (!r) continue
+			let to = i + n
+			if (n === 1 && i === 1 && Math.random() < 0.5 + speedBonus(r)) to++
+			if (n === 2 && i === 0 && Math.random() < 0.4 + speedBonus(r)) to++
+			while (to < 3 && nb[to]) to++
+			if (to >= 3) {
+				runs++
+				scored(r)
+			} else nb[to] = r
+		}
+		if (n >= 4) {
+			runs++
+			scored({ m: bm })
+		} else nb[n - 1] = { m: bm }
+		bases = nb
+		return runs
+	}
+	function addRuns(n) {
+		if (n <= 0) return
+		score[bk()] += n
+		const ln = line[bk()]
+		ln[ln.length - 1] += n
+		const C = CFG.SOUNDS.CHEER
+		U.call("broadcastSound", [C[0], C[1] * 0.7, C[2]])
+		tellAll("middleTextTop", function (p) {
+			return "🎉 " + tname(bk(), p) + " " + n + L(p, "点！  赤 ", " run(s)!  Red ") + score.red + " - " + score.blue + L(p, " 青", " Blue")
+		}, 2600)
+		Field.setScoreboard(score.red, score.blue, inning, top)
+	}
+	function kindLabel(res, p) {
+		const k = res.kind
+		if (res.fine) return L(p, "ファインプレー！ アウト", "Fine play! Out")
+		if (k === "out") return L(p, "アウト", "Out")
+		if (k === "single") return L(p, "ヒット！", "Single!")
+		if (k === "double") return L(p, "ツーベース！", "Double!")
+		if (k === "triple") return L(p, "スリーベース！！", "Triple!!")
+		if (k === "hr") return L(p, "ホームラン！！", "HOME RUN!!")
+		return L(p, "ファウル", "Foul")
+	}
+	function onBattedResult(s, res) {
+		if (!active() || s.paId !== paSeq || !cur) return
+		const bm = cur
+		const pp = s.pitcherId
+		const ms = res.kind === "hr" ? 2600 : 1500
+		tellAll("middleTextUpper", function (p) {
+			return p === bm.pid ? res.label : kindLabel(res, p) + (res.distM ? "  " + res.distM + "m" : "")
+		}, ms)
+		tellAll("middleTextLower", function (p) {
+			return mname(bm, p) + "  " + L(p, "打球 ", "EV ") + Math.round(s.v * 3.6) + "km/h" + (res.distM ? "  " + res.distM + "m" : "")
+		}, ms)
+		if (res.kind === "foul") {
+			if (strikes < 2) strikes++
+			const F = CFG.SOUNDS.FOUL
+			U.call("broadcastSound", [F[0], F[1], F[2], { playerIdOrPos: Field.home(), maxHearDist: 60, refDistance: 8 }])
+			Pitching.scheduleNext(CFG.PITCH.NEXT_PITCH_MS)
+			updateBoard()
+			return
+		}
+		const bst = bm.pid ? stat(bm.pid) : null
+		const pst = bm.pid ? Profile.stats(bm.pid) : null
+		if (bst) {
+			bst.ab++
+			pst.ab++
+		}
+		let delay = MC.PA_GAP_MS + 500
+		if (res.kind === "out") {
+			outs++
+			if (pp) stat(pp).outs++
+			if (res.by && res.by !== pp) stat(res.by).outs++
+			if (bm.pid) Profile.onAttempt(bm.pid, false)
+			let runs = 0
+			if (outs < 3) {
+				if (res.fly && bases[2] && (res.distM || 0) >= 55) {
+					// 犠牲フライ
+					runs++
+					scored(bases[2])
+					bases[2] = null
+					if (bst) bst.ab-- // 犠飛は打数に数えない
+					if (pst) pst.ab--
+					tellAll("middleTextLower", function (p) {
+						return L(p, "タッチアップ！ 犠牲フライ", "Tag up! Sacrifice fly")
+					}, 1500)
+				} else if (res.ground) {
+					if (bases[0] && outs < 3 && Math.random() < 0.3) {
+						outs++
+						bases[0] = null
+						tellAll("middleTextLower", function (p) {
+							return L(p, "ゲッツー！", "Double play!")
+						}, 1500)
+					} else {
+						if (bases[2] && outs < 3 && Math.random() < 0.5) {
+							runs++
+							scored(bases[2])
+							bases[2] = null
+						}
+						if (bases[1] && !bases[2]) {
+							bases[2] = bases[1]
+							bases[1] = null
+						}
+						if (bases[0] && !bases[1]) {
+							bases[1] = bases[0]
+							bases[0] = null
+						}
+					}
+				}
+			}
+			if (outs >= 3) runs = 0
+			if (bst) bst.rbi += runs
+			addRuns(runs)
+		} else {
+			if (bm.pid) {
+				bst.h++
+				pst.h++
+				Profile.onAttempt(bm.pid, true)
+				if (res.distM && res.distM > pst.best) pst.best = res.distM
+			}
+			let runs = 0
+			if (res.kind === "hr") {
+				if (bst) {
+					bst.hr++
+					pst.hr++
+				}
+				runs = hitAdvance(4, bm)
+				delay = CFG.PITCH.AFTER_HR_MS
+				msgAll(function (p) {
+					return "🎆 " + mname(bm, p) + L(p, " のホームラン！ 飛距離 ", " homers! ") + res.distM + "m"
+				}, "#ffd84a")
+			} else {
+				const n = res.kind === "double" ? 2 : res.kind === "triple" ? 3 : 1
+				runs = hitAdvance(n, bm)
+				const C = CFG.SOUNDS.CHEER
+				if (bm.pid) U.call("playSound", [bm.pid, C[0], C[1] * 0.6, C[2]])
+			}
+			if (bst) {
+				bst.rbi += runs
+				pst.rbi += runs
+			}
+			addRuns(runs)
+		}
+		endPA(delay)
+	}
+
+	// ---------------- 人間の守備 ----------------
+	// Batting.judgeLanding 用：野手ごとの補正（モードBの人間は自動判定しない）
+	function fielderMod(i) {
+		if (!active() || !teams) return { skip: false, mult: 1 }
+		const f = CFG.FIELDERS[i]
+		const m = memberAt(teams[fk()], f.pos)
+		if (!m) return { skip: false, mult: 1 }
+		if (m.pid !== null && online(m.pid)) {
+			const mult = Profile.abilEff(m.pid, "speed") / 7.1
+			if (m.pos !== "P" && Profile.get(m.pid).fmode === "B") return { skip: true, mult: mult, pid: m.pid, mode: "B" }
+			return { skip: false, mult: mult, pid: m.pid, mode: "A" }
+		}
+		return { skip: false, mult: 0.8 + 0.1 * m.skill }
+	}
+	function modeBFielders() {
+		const F = teams[fk()]
+		return humans(F)
+			.filter(function (m) {
+				return m.pos !== "P" && online(m.pid) && Profile.get(m.pid).fmode === "B"
+			})
+			.map(function (m) {
+				return m.pid
+			})
+	}
+	function playSoundTo(pid, s) {
+		U.call("playSound", [pid, s[0], s[1], s[2]])
+	}
+	// 着地時：人間の守備が関わるなら結果を保留（null を返す）
+	function filterLanding(s, p, t, r) {
+		if (!active() || s.paId !== paSeq || !r) return r
+		if (r.kind === "out") {
+			const md = r.fi >= 0 ? fielderMod(r.fi) : null
+			if (md && md.pid) r.by = md.pid
+			return r
+		}
+		if (r.kind === "foul") return r
+		// モードA：あと少しで届かなかった打球 → ファインプレーチャンス
+		if (r.fi >= 0) {
+			const md = fielderMod(r.fi)
+			const lim = r.ground ? MC.FINE_MARGIN_GROUND : MC.FINE_MARGIN_FLY
+			if (md.pid && md.mode === "A" && r.margin <= lim) {
+				pending = { type: "fine", s: s, res: r, pid: md.pid, fi: r.fi, until: t + MC.FINE_WINDOW_MS }
+				s.hold = true
+				U.flash(md.pid, "middleTextUpper", L(md.pid, "🧤 ファインプレーチャンス！ 今すぐクリック！", "🧤 Fine play chance! CLICK NOW!"), MC.FINE_WINDOW_MS)
+				playSoundTo(md.pid, CFG.SOUNDS.UI)
+				return null
+			}
+		}
+		// モードB：人間が自分で捕りに行く
+		const bs = modeBFielders()
+		if (bs.length > 0) {
+			pending = { type: "chase", s: s, res: r, pids: bs, until: t + MC.HOLD_MAX_MS, landAt: t, fielded: null }
+			s.hold = true
+			return null
+		}
+		return r
+	}
+	function near(pid, p) {
+		const q = U.call("getPosition", [pid], null)
+		if (!q) return false
+		const dx = q[0] - p[0],
+			dz = q[2] - p[2]
+		const dy = p[1] - q[1]
+		return dx * dx + dz * dz <= MC.PICKUP_R * MC.PICKUP_R && dy >= -0.6 && dy <= MC.PICKUP_H
+	}
+	// 打球の毎tick：モードBの人間が捕ったか
+	function flightCheck(s, p, t) {
+		if (!active() || s.paId !== paSeq) return null
+		if (!s.landed) {
+			const bs = modeBFielders()
+			for (let i = 0; i < bs.length; i++) {
+				if (!near(bs[i], p)) continue
+				const pid = bs[i]
+				const pol = Field.polarOf(p)
+				const st = U.call("getPosition", [pid], p)
+				const m = memberOf(pid)
+				const ran = U.dist(st, fielderSpot(m.pos)) > 12
+				playSoundTo(pid, CFG.SOUNDS.CATCH)
+				if (ran) {
+					stat(pid).fine++
+					Profile.stats(pid).fine++
+				}
+				return { kind: "out", label: ran ? L(s.pid, "ダイビングキャッチ！ アウト", "Diving catch! Out") : L(s.pid, "ナイスキャッチ！ アウト", "Nice catch! Out"), fly: true, by: pid, fine: ran, distM: Math.round(pol.r) }
+			}
+			return null
+		}
+		if (pending && pending.type === "chase" && pending.s === s && !pending.fielded) {
+			for (let i = 0; i < pending.pids.length; i++) {
+				const pid = pending.pids[i]
+				if (!near(pid, p)) continue
+				pending.fielded = { pid: pid, at: t }
+				playSoundTo(pid, CFG.SOUNDS.CATCH)
+				const pol = Field.polarOf(p)
+				if (pending.res.ground && pol.r < 45) {
+					pending.throwBy = pid
+					pending.autoAt = t + MC.AUTO_THROW_MS
+					U.flash(pid, "middleTextUpper", L(pid, "捕球！ クリックで一塁へ送球！", "Fielded! Click to throw to first!"), MC.AUTO_THROW_MS)
+				} else {
+					let res = pending.res
+					if (t - pending.landAt < 1500 && (res.kind === "double" || res.kind === "triple")) res = { kind: "single", label: L(s.pid, "素早い返球！ シングルヒット止まり", "Quick return! Held to a single"), bases: 1, distM: res.distM }
+					finishPending(res)
+				}
+				break
+			}
+		}
+		return null
+	}
+	function finishPending(res) {
+		const pd = pending
+		if (!pd) return
+		pending = null
+		Batting.finishFor(pd.s, res)
+	}
+	function doThrow(pid) {
+		const pd = pending
+		if (!pd || pd.throwBy !== pid) return
+		const q = U.call("getPosition", [pid], null) || fielderSpot("SS")
+		const b1 = Field.basePos(0)
+		const throwT = U.dist([q[0], 0, q[2]], [b1[0], 0, b1[2]]) / MC.THROW_SPEED + 0.25
+		const elapsed = (now() - pd.s.launchAt) / 1000 + throwT
+		const runner = cur ? CFG.FIELD.BASE_DIST / abilEffM(cur, "speed") + 0.7 : 4.5
+		const S = CFG.SOUNDS.CATCH
+		U.call("broadcastSound", [S[0], S[1], S[2], { playerIdOrPos: b1, maxHearDist: 60, refDistance: 8 }])
+		if (elapsed < runner) {
+			const close = runner - elapsed < 0.35
+			if (close) {
+				stat(pid).fine++
+				Profile.stats(pid).fine++
+			}
+			finishPending({ kind: "out", label: L(pd.s.pid, close ? "間一髪！ 送球アウト" : "ナイス送球！ アウト", close ? "Bang-bang play! Out" : "Nice throw! Out"), ground: true, by: pid, fine: close, distM: pd.res.distM })
+		} else finishPending({ kind: "single", label: L(pd.s.pid, "内野安打！ セーフ", "Infield single! Safe"), bases: 1, distM: pd.res.distM })
+	}
+	function onFielderClick(pid) {
+		const pd = pending
+		if (!pd) return
+		if (pd.type === "fine" && pd.pid === pid) {
+			stat(pid).fine++
+			Profile.stats(pid).fine++
+			const f = CFG.FIELDERS[pd.fi]
+			playSoundTo(pid, CFG.SOUNDS.CATCH)
+			const C = CFG.SOUNDS.CHEER
+			U.call("broadcastSound", [C[0], C[1], C[2]])
+			finishPending({ kind: "out", fine: true, by: pid, fly: !pd.res.ground, ground: pd.res.ground, label: L(pd.s.pid, f.name + "のファインプレー！ アウト", "Fine play by the " + f.en + "! Out"), distM: pd.res.distM })
+		} else if (pd.type === "chase" && pd.throwBy === pid) doThrow(pid)
+	}
+
+	// ---------------- 走者の操作 ----------------
+	function setSteal(pid, on) {
+		const i = (function () {
+			for (let k = 0; k < 3; k++) if (bases[k] && bases[k].m.pid === pid) return k
+			return -1
+		})()
+		if (i === -1) return
+		if (on && (i === 2 || bases[i + 1])) {
+			U.flash(pid, "middleTextLower", L(pid, "次の塁が空いていないので盗塁できません", "The next base is occupied"), 1300)
+			return
+		}
+		stealIntent[pid] = !!on
+		U.flash(pid, "middleTextLower", on ? L(pid, "🏃 次の投球で盗塁します！", "🏃 You'll steal on the next pitch!") : L(pid, "🛑 盗塁しません（自動で走塁）", "🛑 Staying put (auto running)"), 1500)
+		UI.refreshHud(pid)
+	}
+
+	// ---------------- 試合終了・報酬 ----------------
+	function endGame(reason) {
+		if (state !== "playing") return
+		state = "ending"
+		const r = score.red,
+			b = score.blue
+		const win = r > b ? "red" : b > r ? "blue" : null
+		const why = function (p) {
+			if (reason === "abandon") return L(p, "（参加者がいなくなったため終了）", " (everyone left)")
+			if (reason === "cold") return L(p, "（コールドゲーム）", " (mercy rule)")
+			if (reason === "walkoff") return L(p, "（サヨナラ！）", " (walk-off!)")
+			if (reason === "draw") return L(p, "（延長7回 引き分け）", " (tie after 7)")
+			return ""
+		}
+		msgAll(function (p) {
+			return "🏁 " + L(p, "試合終了！ 赤 ", "Game over! Red ") + r + " - " + b + L(p, " 青  ", " Blue  ") + (win ? tname(win, p) + L(p, "チームの勝利！", " wins!") : L(p, "引き分け", "Draw")) + why(p)
+		}, "#ffd84a")
+		msgAll(function (p) {
+			return L(p, "スコア  赤: ", "Line  Red: ") + line.red.join(" ") + L(p, "  / 青: ", "  / Blue: ") + line.blue.join(" ")
+		}, "#dddddd")
+		flashAll("middleTextUpper", function (p) {
+			return L(p, "試合終了 ", "Game over ") + r + " - " + b + (win ? "  " + tname(win, p) + L(p, "の勝ち", " wins") : L(p, "  引き分け", "  Draw"))
+		}, 4000)
+		if (reason !== "abandon") {
+			for (const pid in part) {
+				if (!online(pid) || !memberOf(pid)) continue
+				giveReward(pid, part[pid], win)
+			}
+			const F = CFG.SOUNDS.FANFARE
+			U.call("broadcastSound", [F[0], F[1], F[2]])
+		}
+		cleanup()
+	}
+	function giveReward(pid, team, win) {
+		const R = MC.REWARD
+		const res = win === null ? "DRAW" : win === team ? "WIN" : "LOSS"
+		const st = stat(pid)
+		let xp = R[res][0],
+			coin = R[res][1]
+		const add = function (n, k) {
+			xp += n * R[k][0]
+			coin += n * R[k][1]
+		}
+		add(st.h, "H")
+		add(st.hr, "HR")
+		add(st.rbi, "RBI")
+		add(st.r, "R")
+		add(st.pk, "K")
+		add(st.sb, "SB")
+		add(st.fine, "FINE")
+		add(st.outs, "OUT")
+		const mult = Profile.condMult(pid, "REWARD_MULT")
+		xp = Math.round(xp * mult)
+		coin = Math.round(coin * mult)
+		const ap = MC.AP[res] + (st.hr >= 2 ? 1 : 0) + (st.fine >= 2 ? 1 : 0)
+		const ps = Profile.stats(pid)
+		ps.games++
+		if (res === "WIN") ps.w++
+		else if (res === "LOSS") ps.l++
+		else ps.d++
+		Profile.reward(pid, xp, coin)
+		Profile.addAp(pid, ap)
+		const head = res === "WIN" ? L(pid, "🏆 勝利！", "🏆 Victory!") : res === "LOSS" ? L(pid, "😢 敗戦…", "😢 Defeat...") : L(pid, "🤝 引き分け", "🤝 Draw")
+		U.call("sendMessage", [pid, head + L(pid, "  あなたの成績: ", "  Your game: ") + st.h + "/" + st.ab + L(pid, "安打 ", " H ") + st.hr + L(pid, "本塁打 ", " HR ") + st.rbi + L(pid, "打点 ", " RBI ") + st.r + L(pid, "得点 ", " R ") + st.sb + L(pid, "盗塁 ", " SB ") + st.pk + L(pid, "奪三振 ", " K ") + st.fine + L(pid, "ファインプレー", " fine plays"), { color: "#ffffff" }])
+		U.call("sendMessage", [pid, "💰 +" + coin + L(pid, "コイン  ", " coins  ") + "⭐ +" + xp + "XP  🔷 +" + ap + L(pid, "能力ポイント（[B]→能力で割り振り）", " ability points ([B] → Abilities)") + "  x" + U.round1(mult), { color: "#7cff6b" }])
+	}
+	function cleanup() {
+		Pitching.abort()
+		const h = Pitching.human()
+		if (h !== null) {
+			Pitching.clearHuman()
+			Game.restoreMove(h)
+		}
+		const bp = Batting.batter()
+		if (bp !== null) Batting.exit(bp)
+		pending = null
+		clearMeshes()
+		const ids = []
+		if (teams) for (const k in teams) humans(teams[k]).forEach(function (m) {
+			ids.push(m.pid)
+		})
+		teams = null
+		cur = null
+		bases = [null, null, null]
+		runnerPids = {}
+		stealIntent = {}
+		changing = false
+		state = "idle"
+		for (let i = 0; i < ids.length; i++) {
+			if (!online(ids[i])) continue
+			Game.restoreMove(ids[i])
+			if (!Minigames.activeOf(ids[i])) {
+				UI.setRole(ids[i], "none")
+				Game.teleportLobby(ids[i])
+			}
+			Profile.save(ids[i])
+		}
+		Field.setLamps(0, 0, 0)
+		UI.refreshAllHud()
+	}
+
+	// ---------------- tick ----------------
+	function tick(t) {
+		if (state === "countdown") tickCountdown(t)
+		if (state !== "playing") return
+		if (pending) {
+			if (pending.type === "fine" && t > pending.until) finishPending(pending.res)
+			else if (pending && pending.type === "chase") {
+				if (pending.throwBy && t >= pending.autoAt) doThrow(pending.throwBy)
+				else if (!pending.fielded && t > pending.until) finishPending(pending.res)
+			}
+		}
+		if (!cur && !pending && !changing && t >= nextAt) nextBatter()
+		// 守備モードB の人間が勝手に場外へ行かないよう、マウンド上の人間投手は Pitching が固定
+		if (t - hudAt > 2000) {
+			hudAt = t
+			UI.refreshAllHud()
+		}
+	}
+
+	// ---------------- 表示 ----------------
+	function getCount() {
+		return { b: balls, s: strikes, o: outs, inning: inning, top: top, bases: bases.map(Boolean), score: { red: score.red, blue: score.blue }, battingTeam: bk() }
+	}
+	function updateBoard() {
+		Game.updateBoard()
+	}
+	function gauge(r) {
+		const n = Math.round(U.clamp(r, 0, 1) * 10)
+		let s = ""
+		for (let i = 0; i < 10; i++) s += i < n ? "█" : "░"
+		return s
+	}
+	function abilStr(m, keys, pid) {
+		return keys
+			.map(function (k) {
+				return Profile.abilName(k, pid) + Profile.abilLetter(abilLv(m, k))
+			})
+			.join(" ")
+	}
+	// HUD（RightInfoText）用の行
+	function hudLines(pid) {
+		const out = []
+		if (state === "countdown") {
+			const sec = Math.max(0, Math.ceil((cdEnd - now()) / 1000))
+			out.push({ str: L(pid, "⏱ 試合開始まで ", "⏱ Match in ") + sec + L(pid, "秒  赤", "s  Red ") + waiting.red.length + L(pid, "人 / 青", " / Blue ") + waiting.blue.length + L(pid, "人", "") + "\n", style: { color: "#ffd84a", fontWeight: "bold" } })
+			const tm = teamOf(pid)
+			if (tm) out.push({ str: L(pid, "エントリー: ", "Entry: ") + tname(tm, pid) + L(pid, "  希望: ", "  Pos: ") + posName(Profile.get(pid).pos, pid) + "\n", style: { color: tm === "red" ? "#ff7b7b" : "#7bb8ff" } })
+			return out
+		}
+		if (!active() && state !== "ending") return out
+		if (!teams) return out
+		const tb = inning > MC.INNINGS ? L(pid, " TB", " TB") : ""
+		out.push({ str: inning + L(pid, top ? "回オモテ" : "回ウラ", top ? " TOP" : " BOT") + tb + "   " + L(pid, "赤 ", "RED ") + score.red + "  -  " + score.blue + L(pid, " 青", " BLU") + "\n", style: { color: "#ffffff", fontWeight: "bold" } })
+		const bb = getCount().bases
+		out.push({ str: "    " + (bb[1] ? "◆" : "◇") + "\n  " + (bb[2] ? "◆" : "◇") + "   " + (bb[0] ? "◆" : "◇") + "    O " + "●●".slice(0, Math.min(outs, 2)) + "○○".slice(0, 2 - Math.min(outs, 2)) + "\n", style: { color: "#ffe066" } })
+		const pm = memberAt(teams[fk()], "P")
+		const ratio = pm.stamina / stMax(pm)
+		out.push({ str: "P " + mname(pm, pid) + "  " + L(pid, "スタミナ ", "STA ") + gauge(ratio) + " " + Math.round(ratio * 100) + "%\n", style: { color: ratio < MC.STAMINA_LOW ? "#ff7b5b" : "#9fe0ff" } })
+		out.push({ str: "   " + abilStr(pm, ["velo", "control", "stamina"], pid) + "\n", style: { color: "#bbbbbb" } })
+		if (cur) {
+			const B = teams[bk()]
+			out.push({ str: (B.lineup.indexOf(cur) + 1) + " " + mname(cur, pid) + " (" + posName(cur.pos, pid) + ")\n", style: { color: "#ffffff" } })
+			out.push({ str: "   " + abilStr(cur, ["contact", "power", "speed"], pid) + "\n", style: { color: "#bbbbbb" } })
+		}
+		const m = memberOf(pid)
+		if (m) {
+			const T = teams[m.team]
+			const st = stat(pid)
+			const k = T.lineup.indexOf(m)
+			const away = k === -1 ? -1 : (k - T.idx + T.lineup.length) % T.lineup.length
+			out.push({ str: tname(m.team, pid) + " " + posName(m.pos, pid) + L(pid, "  打順", "  #") + (k + 1) + (m.team === bk() && away >= 0 ? (away === 0 ? L(pid, "（打席）", " (at bat)") : L(pid, "（あと", " (") + away + L(pid, "人）", " to go)")) : "") + "\n", style: { color: m.team === "red" ? "#ff7b7b" : "#7bb8ff" } })
+			out.push({ str: st.h + "/" + st.ab + L(pid, "安打 ", " H ") + st.hr + "HR " + st.rbi + L(pid, "打点 ", " RBI ") + st.sb + L(pid, "盗塁 ", " SB ") + st.pk + "K " + st.fine + L(pid, "好守", " FP") + "\n", style: { color: "#dddddd" } })
+			if (onBase(m) !== -1) out.push({ str: (stealIntent[pid] ? L(pid, "🏃 次の投球で盗塁", "🏃 Stealing next pitch") : L(pid, "[G]盗塁する [V]しない", "[G] steal  [V] stay")) + "\n", style: { color: "#ffd84a" } })
+		}
+		return out
+	}
+
+	return {
+		active: active,
+		state: function () {
+			return state
+		},
+		enterArea: enterArea,
+		leave: leave,
+		onLeave: onLeave,
+		memberOf: memberOf,
+		teamOf: teamOf,
+		isWaiting: isWaiting,
+		batterPid: function () {
+			return cur && cur.pid !== null && online(cur.pid) && Batting.batter() === cur.pid ? cur.pid : null
+		},
+		atBat: function () {
+			return active() && cur !== null && !pending && !changing
+		},
+		paId: function () {
+			return paSeq
+		},
+		getCount: getCount,
+		pitchMods: pitchMods,
+		adjustPitch: adjustPitch,
+		cpuPitchDef: cpuPitchDef,
+		cpuStrikeRate: cpuStrikeRate,
+		onRelease: onRelease,
+		onPitchResult: onPitchResult,
+		onBattedResult: onBattedResult,
+		fielderMod: fielderMod,
+		filterLanding: filterLanding,
+		flightCheck: flightCheck,
+		onFielderClick: onFielderClick,
+		setSteal: setSteal,
+		hudLines: hudLines,
+		tick: tick,
+		canMinigame: function (pid) {
+			const m = memberOf(pid)
+			if (!m) return true
+			if (!active()) return true
+			return m.team === bk() && cur !== m && onBase(m) === -1
+		},
+		knownMeshIds: function () {
+			const out = fielderMeshes.slice()
+			for (let i = 0; i < 3; i++) if (runnerMeshes[i] !== null) out.push(runnerMeshes[i])
+			if (batterMesh !== null) out.push(batterMesh)
+			return out
+		},
+		// テスト・デバッグ用
+		_debug: function () {
+			return { teams: teams, inning: inning, top: top, outs: outs, bases: bases, score: score, cur: cur, pending: pending, mstats: mstats, line: line, changing: changing }
+		},
+		_set: function (o) {
+			if ("inning" in o) inning = o.inning
+			if ("top" in o) top = o.top
+			if ("outs" in o) outs = o.outs
+			if ("score" in o) score = o.score
+			if ("bases" in o) bases = o.bases
+		},
+		_endHalf: function () {
+			cur = null
+			outs = 3
+			endHalf()
+		},
+		POS: POS,
+		posName: posName,
 	}
 })()

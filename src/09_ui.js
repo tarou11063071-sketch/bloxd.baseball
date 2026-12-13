@@ -1,6 +1,9 @@
 // =====================================================================
 // 09_ui.js — HUD・操作ボタン・専用UI（ショップ画面を利用） ／ 日本語・English 切替
-//   [メニュー]     試合参加(赤/青)・観戦席・フリー打撃・マウンド・7種ミニゲーム・言語
+//   ※ [B] で開くのは「オプション・能力・球種」だけ。試合参加・ミニゲーム・観戦・フリー打撃は
+//      ロビーのエリア/パッドから選ぶ（メニューには出さない）
+//   [オプション]   希望ポジション・守備操作モード(A/B)・NPC難易度(1人プレイ時)・言語
+//   [能力]         ミート/パワー/走力/球速/コントロール/スタミナ に能力ポイントを割り振り
 //   [変化球ラボ]   元にする球種を選び、変化量/キレ/重さ/揺れ/球速/名前をカスタム → コインで作成/改造
 //   [球種解放]     XP で球種を解放（所持数が増えるほど必要XPが増える）
 //   [持ち球]       試合用の持ち球を編成（1方向2球種・合計12球種まで）
@@ -8,10 +11,11 @@
 // =====================================================================
 
 const UI = (function () {
-	const roles = {} // pid -> none | batter | pitcher | queue | team | mini
+	const roles = {} // pid -> none | batter | pitcher | queue | team | fielder | runner | mini
 	const drafts = {}
 	const K = CFG.KEYS
-	const CAT_MENU = "bb_menu",
+	const CAT_OPT = "bb_opt",
+		CAT_ABIL = "bb_abil",
 		CAT_LAB = "bb_lab",
 		CAT_UNLOCK = "bb_unlock",
 		CAT_LOADOUT = "bb_loadout",
@@ -19,27 +23,38 @@ const UI = (function () {
 
 	// ---------------- 役割とボタン ----------------
 	function buttons(role, pid) {
-		const menu = { id: "menu", icon: "bars", keycode: K.MENU, description: L(pid, "メニュー（試合・観戦・ミニゲーム・言語）", "Menu (match, stands, minigames, language)") }
+		const menu = { id: "options", icon: "gear", keycode: K.OPTIONS, description: L(pid, "オプション・能力・球種（ポジション/守備モード/NPC難易度/言語）", "Options, abilities & pitches (position / fielding mode / NPC level / language)") }
+		const inMatch = Match.active() && Match.memberOf(pid)
 		const lab = { id: "lab", icon: "flask", keycode: K.LAB, description: L(pid, "変化球ラボ / 球種解放 / 持ち球", "Pitch Lab / Unlock / Loadout") }
 		const leave = function (ja, en) {
 			return { id: "leave", icon: "right-from-bracket", keycode: K.LEAVE, description: L(pid, ja, en) }
 		}
-		if (role === "batter")
-			return [
+		if (role === "batter") {
+			const bb = [
 				{ id: "swing", icon: "baseball-bat-ball", keycode: K.SWING, description: L(pid, "スイング（左クリックでもOK・右クリック=強振）", "Swing (left click, right click = power)") },
 				{ id: "hand", icon: "arrows-left-right", keycode: K.HAND, description: L(pid, "右打席/左打席", "Bat right/left") },
-				{ id: "cpumode", icon: "robot", keycode: K.CPU_MODE, description: L(pid, "CPUの球種を切替", "CPU pitch type") },
-				leave("打席を外す", "Leave the box"),
-				menu,
 			]
-		if (role === "pitcher")
-			return [
+			if (!inMatch) bb.push({ id: "cpumode", icon: "robot", keycode: K.CPU_MODE, description: L(pid, "CPUの球種を切替", "CPU pitch type") }, leave("打席を外す", "Leave the box"))
+			bb.push(menu)
+			return bb
+		}
+		if (role === "pitcher") {
+			const pb = [
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },
 				{ id: "next", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "次の球種", "Next pitch") },
 				{ id: "hand", icon: "hand", keycode: K.HAND, description: L(pid, "右投げ/左投げ", "Throw right/left") },
-				leave("マウンドを降りる", "Leave the mound"),
+			]
+			if (!inMatch) pb.push(leave("マウンドを降りる", "Leave the mound"))
+			pb.push(menu)
+			return pb
+		}
+		if (role === "runner")
+			return [
+				{ id: "steal", icon: "person-running", keycode: K.STEAL, description: L(pid, "盗塁する（次の投球でスタート）", "Steal (go on the next pitch)") },
+				{ id: "nosteal", icon: "hand", keycode: K.NO_STEAL, description: L(pid, "盗塁しない（走塁は自動）", "Don't steal (auto running)") },
 				menu,
 			]
+		if (role === "fielder") return [menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")]
 		if (role === "mini")
 			return [
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },
@@ -48,11 +63,10 @@ const UI = (function () {
 				menu,
 			]
 		if (role === "queue") return [leave("打席待ちをやめる", "Leave the line"), menu, lab]
-		if (role === "team") return [{ id: "pitch", icon: "baseball", keycode: K.PITCH, description: L(pid, "守備中ならマウンドへ", "Take the mound (when fielding)") }, leave("チームを抜ける", "Leave team"), menu, lab]
+		if (role === "team") return [menu, lab, leave("チームを抜ける（試合中はNPCが交代）", "Leave team (an NPC takes over)")]
 		return [
-			{ id: "bat", icon: "baseball-bat-ball", keycode: K.BAT, description: L(pid, "フリー打撃（CPU投手）", "Free batting (CPU pitcher)") },
-			{ id: "pitch", icon: "baseball", keycode: K.PITCH, description: L(pid, "マウンドへ", "Take the mound") },
 			menu,
+			{ id: "pitch", icon: "baseball", keycode: K.PITCH, description: L(pid, "マウンドへ（フリー）", "Take the mound (free play)") },
 			lab,
 			{ id: "lang", icon: "language", keycode: K.LANG, description: "日本語 / English" },
 		]
@@ -92,26 +106,28 @@ const UI = (function () {
 		const b = Game.batter()
 		const lines = []
 		lines.push({ str: "⚾ Bloxd Baseball\n", style: { color: "#ffd84a", fontWeight: "bold" } })
+		const ml = Match.hudLines(pid)
+		for (let i = 0; i < ml.length; i++) lines.push(ml[i])
 		if (Game.matchActive()) {
-			lines.push({ str: L(pid, "赤 ", "Red ") + c.score.red + " - " + c.score.blue + L(pid, " 青", " Blue") + "  " + c.inning + L(pid, c.top ? "回表" : "回裏", c.top ? " Top" : " Bot") + "\n", style: { color: "#ffffff", fontWeight: "bold" } })
-			lines.push({ str: L(pid, "塁 ", "Bases ") + (c.bases[2] ? "◆" : "◇") + (c.bases[1] ? "◆" : "◇") + (c.bases[0] ? "◆" : "◇") + L(pid, "（三二一）", " (3B 2B 1B)") + "\n", style: { color: "#dddddd" } })
+			lines.push({ str: "B " + dots(c.b, 3) + "  S " + dots(c.s, 2) + "\n", style: { color: "#7cff6b" } })
+		} else {
+			lines.push({ str: "B " + dots(c.b, 3) + "  S " + dots(c.s, 2) + "  O " + dots(c.o, 2) + "\n", style: { color: "#7cff6b" } })
+			lines.push({ str: L(pid, "打者: ", "Batter: ") + (b ? Game.name(b) : "-") + L(pid, "  投手: ", "  Pitcher: ") + (Pitching.human() ? Game.name(Pitching.human()) : "CPU") + "\n", style: { color: "#dddddd" } })
 		}
-		lines.push({ str: "B " + dots(c.b, 3) + "  S " + dots(c.s, 2) + "  O " + dots(c.o, 2) + "\n", style: { color: "#7cff6b" } })
-		lines.push({ str: L(pid, "打者: ", "Batter: ") + (b ? Game.name(b) : "-") + L(pid, "  投手: ", "  Pitcher: ") + (Pitching.human() ? Game.name(Pitching.human()) : "CPU") + "\n", style: { color: "#dddddd" } })
 		lines.push({ str: L(pid, "打率 ", "AVG ") + avg(st) + "  " + st.h + L(pid, "安打 ", "H ") + st.hr + L(pid, "本塁打", "HR") + "\n", style: { color: "#ffffff" } })
 		lines.push({ str: L(pid, "最長 ", "Longest ") + st.best + "m  " + L(pid, "奪三振 ", "K ") + st.pk + "\n", style: { color: "#cccccc" } })
 		lines.push({ str: L(pid, "調子: ", "Condition: ") + Profile.condName(pid) + L(pid, "  連続成功 ", "  streak ") + p.streak + "\n", style: { color: p.cond >= 4 ? "#ff9f4a" : p.cond <= 2 ? "#7bb8ff" : "#ffffff" } })
-		lines.push({ str: "XP " + p.xp + L(pid, "  コイン ", "  Coins ") + p.coin + "\n", style: { color: "#9fd3ff" } })
+		lines.push({ str: "XP " + p.xp + L(pid, "  コイン ", "  Coins ") + p.coin + "  AP " + p.ap + "\n", style: { color: "#9fd3ff" } })
 		lines.push({ str: L(pid, "持ち球 ", "Loadout ") + p.loadout.length + "/" + Profile.MAX_LOADOUT + L(pid, "  次の解放 ", "  next unlock ") + Profile.unlockCost(pid) + "XP\n", style: { color: "#9fd3ff" } })
-		const team = Game.teamOf(pid)
-		if (team) lines.push({ str: Game.teamName(team, pid) + "\n", style: { color: team === "red" ? "#ff7b7b" : "#7bb8ff" } })
-		if (r === "batter") {
+		if (r === "batter" && Game.matchActive()) {
+			lines.push({ str: L(pid, "タイミング補正 ", "Timing offset ") + Batting.latencyComp(pid) + "ms (/timing ±)", style: { color: "#888888" } })
+		} else if (r === "batter") {
 			lines.push({ str: "CPU: " + cpuModeLabel(pid) + "  " + (Batting.hand(pid) === "R" ? L(pid, "右打席", "Bats R") : L(pid, "左打席", "Bats L")) + "\n", style: { color: "#ffb36b" } })
 			lines.push({ str: L(pid, "タイミング補正 ", "Timing offset ") + Batting.latencyComp(pid) + "ms (/timing ±)", style: { color: "#888888" } })
 		} else if (r === "queue") {
 			lines.push({ str: L(pid, "打席待ち ", "In line #") + (Game.queue().indexOf(pid) + 1), style: { color: "#9fd3ff" } })
 		} else if (r === "none") {
-			lines.push({ str: L(pid, "[N]メニュー [B]打撃 [M]マウンド [L]ラボ [J]Lang", "[N]Menu [B]Bat [M]Mound [L]Lab [J]言語"), style: { color: "#888888" } })
+			lines.push({ str: L(pid, "ロビーの赤/青エリアで試合参加・パッドでミニゲーム\n[B]オプション/能力/球種 [L]ラボ [J]Lang", "Red/Blue area in the lobby = join a match, pads = minigames\n[B] Options/Abilities/Pitches [L] Lab [J] 言語"), style: { color: "#888888" } })
 		}
 		U.call("setClientOption", [pid, "RightInfoText", lines])
 	}
@@ -236,36 +252,88 @@ const UI = (function () {
 		return def.speed + "km/h  " + h + " / " + v + "  [" + Pitches.dirName(def.dir, pid) + "]"
 	}
 
-	function buildMenu(pid) {
-		U.call("configureShopCategoryForPlayer", [pid, CAT_MENU, { customTitle: L(pid, "メニュー", "Menu"), sortPriority: 50 }])
-		let sp = 100
-		const mi = function (key, image, ja, en, dja, den, btnJa, btnEn) {
-			item(pid, CAT_MENU, key, { image: image, customTitle: L(pid, ja, en), description: L(pid, dja, den), buyButtonText: L(pid, btnJa || "選ぶ", btnEn || "Go"), sortPriority: sp-- })
+	// ===== オプション（[B]） =====
+	const FMODE = ["A", "B"]
+	function posOptions(pid) {
+		return Profile.POS_KEYS.map(function (k) {
+			return Match.posName(k, pid)
+		})
+	}
+	function fmodeOptions(pid) {
+		return [L(pid, "A: 半自動＋ファインプレーはクリック", "A: Semi-auto + click for fine plays"), L(pid, "B: 自分で走って捕球＆送球", "B: Run, catch & throw yourself")]
+	}
+	function npcOptions(pid) {
+		return [L(pid, "初級", "Rookie"), L(pid, "中級", "Normal"), L(pid, "上級", "Pro"), L(pid, "最強", "Legend")]
+	}
+	function buildOptions(pid) {
+		const p = Profile.get(pid)
+		U.call("configureShopCategoryForPlayer", [pid, CAT_OPT, { customTitle: L(pid, "オプション", "Options"), sortPriority: 60 }])
+		const po = posOptions(pid)
+		item(pid, CAT_OPT, "opt_pos", {
+			image: "Compass",
+			customTitle: L(pid, "希望ポジション: ", "Preferred position: ") + Match.posName(p.pos, pid),
+			description: L(pid, "試合で守りたいポジション。空いていなければ自動で割り当て。「投手」希望が複数いると、イニングの区切りやスタミナ低下で自動交代します。", "Position you want in matches. If taken, one is assigned. With several pitcher-hopefuls, pitchers rotate automatically between innings or when tired."),
+			userInput: { type: "dropdown", dropdownOptions: po, initialValue: po[Profile.POS_KEYS.indexOf(p.pos)], autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 100,
+		})
+		const fo = fmodeOptions(pid)
+		item(pid, CAT_OPT, "opt_fmode", {
+			image: "Arrow",
+			customTitle: L(pid, "守備操作モード: ", "Fielding mode: ") + p.fmode,
+			description: L(pid, "A: 守備は自動。「ファインプレーチャンス」が出たらクリックでアウトに！\nB: 打球に走り寄ると捕球。ゴロはクリックで一塁へ送球。", "A: Automatic fielding. Click on 'Fine play chance' to make the out!\nB: Run to the ball to catch it. Click to throw grounders to first."),
+			userInput: { type: "dropdown", dropdownOptions: fo, initialValue: fo[FMODE.indexOf(p.fmode)], autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 99,
+		})
+		const no = npcOptions(pid)
+		item(pid, CAT_OPT, "opt_npc", {
+			image: "Iron Bar",
+			customTitle: L(pid, "NPC難易度: ", "NPC level: ") + no[p.npcLv - 1],
+			description: L(pid, "1人プレイ時のNPCの強さ。2人以上の試合では補充NPCの強さはランダムになります。", "NPC strength when you play alone. With 2+ players, fill-in NPCs get random strength."),
+			userInput: { type: "dropdown", dropdownOptions: no, initialValue: no[p.npcLv - 1], autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 98,
+		})
+		item(pid, CAT_OPT, "opt_lang", {
+			image: "Name Tag",
+			customTitle: L(pid, "言語: 日本語", "Language: English"),
+			description: L(pid, "表示言語を切り替えます", "Switch the display language"),
+			userInput: { type: "dropdown", dropdownOptions: ["日本語", "English"], initialValue: BB_lang(pid) === "en" ? "English" : "日本語", autoSubmit: true },
+			buyButtonText: "OK",
+			sortPriority: 97,
+		})
+		// ===== 能力（能力ポイントを割り振り） =====
+		U.call("configureShopCategoryForPlayer", [pid, CAT_ABIL, { customTitle: L(pid, "能力", "Abilities"), sortPriority: 55 }])
+		const desc = {
+			contact: [L(pid, "ミートカーソルが大きくなる", "Bigger contact cursor"), Math.round(Profile.eff("contact", Profile.abil(pid, "contact")) * 100) + "%"],
+			power: [L(pid, "打球が速く・遠くへ飛ぶ", "Harder, longer hits"), "x" + Profile.eff("power", Profile.abil(pid, "power")).toFixed(2)],
+			speed: [L(pid, "盗塁・内野安打・進塁・守備範囲", "Steals, infield hits, extra bases, range"), Profile.eff("speed", Profile.abil(pid, "speed")).toFixed(1) + "m/s"],
+			velo: [L(pid, "投げる球の球速アップ", "Faster pitches"), (Profile.eff("velo", Profile.abil(pid, "velo")) >= 0 ? "+" : "") + Profile.eff("velo", Profile.abil(pid, "velo")) + "km/h"],
+			control: [L(pid, "狙ったコースに投げられる", "Hit your spots"), L(pid, "ブレ", "scatter ") + "x" + Profile.eff("control", Profile.abil(pid, "control")).toFixed(1)],
+			stamina: [L(pid, "長いイニングを投げられる", "Pitch longer"), L(pid, "最大", "max ") + Profile.eff("stamina", Profile.abil(pid, "stamina"))],
 		}
-		const c = Game.getCount()
-		mi("m_red", "Red Wool", "🔴 赤チームで試合参加", "🔴 Join Red team", "チーム戦に参加（打順が近づくとネクストバッターズサークルへ）。いま 赤" + c.score.red + "-" + c.score.blue + "青", "Join the team match (you'll move to the on-deck circle when your turn is near). Score " + c.score.red + "-" + c.score.blue, "参加", "Join")
-		mi("m_blue", "Blue Wool", "🔵 青チームで試合参加", "🔵 Join Blue team", "チーム戦に参加。守備側ならマウンドにも上がれます", "Join the team match. When fielding you can take the mound.", "参加", "Join")
-		mi("m_stands", "Yellow Wool", "🏟 観戦席へ移動", "🏟 Go to the stands", "内野スタンドから試合を観戦", "Watch from the infield stands")
-		mi("m_lobby", "Compass", "🏠 ロビーへ戻る", "🏠 Back to lobby", "ロビーに戻ります（試合・練習から抜けます）", "Return to the lobby (leaves match/practice)")
-		mi("m_bat", "Stick", "🏏 フリー打撃", "🏏 Free batting", "CPU投手相手に自由に打つ（試合がない時）", "Hit freely against the CPU pitcher (when no match)")
-		const gs = Minigames.list()
-		for (let i = 0; i < gs.length; i++) {
-			const g = gs[i]
-			const mine = Profile.get(pid).hs[g.id] || 0
-			const hs = Minigames.hiscore(g.id)
-			item(pid, CAT_MENU, "mg_" + g.id, {
-				image: ["Diamond", "Firecracker", "Snowball", "Stick", "Gold Bar", "Book", "Arrow"][i],
-				customTitle: (i + 1) + ". " + Minigames.title(g, pid),
-				description: L(pid, g.descJa, g.descEn) + "\n" + L(pid, "自己ベスト ", "Your best ") + mine + (hs ? L(pid, " / 記録 ", " / record ") + hs.score + " (" + hs.name + ")" : "") + L(pid, "\nスコア・連続成功でコイン＆XP＆調子UP", "\nScore & streaks earn coins, XP and condition"),
-				buyButtonText: L(pid, "練習する", "Play"),
-				sortPriority: sp--,
+		item(pid, CAT_ABIL, "ab_info", { image: "Book", customTitle: L(pid, "能力ポイント: ", "Ability points: ") + p.ap + "AP", description: L(pid, "試合の勝敗・活躍で能力ポイント(AP)がもらえます。ランクを1つ上げるのに (今のランク+1) AP。", "Earn ability points (AP) from matches. Raising a rank costs (current rank + 1) AP."), canBuy: false, buyButtonText: "Info", sortPriority: 100 })
+		const ks = Profile.ABIL_KEYS
+		for (let i = 0; i < ks.length; i++) {
+			const k = ks[i]
+			const lv = Profile.abil(pid, k)
+			const cost = Profile.raiseCost(pid, k)
+			item(pid, CAT_ABIL, "ab_" + k, {
+				image: ["Stick", "Iron Bar", "Arrow", "Snowball", "Compass", "Gold Bar"][i],
+				customTitle: Profile.abilName(k, pid) + "  " + Profile.abilLetter(lv) + (lv < 7 ? " → " + Profile.abilLetter(lv + 1) : ""),
+				description: desc[k][0] + "（" + desc[k][1] + "）",
+				canBuy: lv < 7 && p.ap >= cost,
+				buyButtonText: lv >= 7 ? "MAX" : L(pid, "上げる ", "Raise ") + cost + "AP",
+				sortPriority: 90 - i,
 			})
 		}
-		mi("m_lang", "Name Tag", "🌐 Language: English", "🌐 言語: 日本語", "表示言語を切り替えます", "Switch the display language", "切替", "Switch")
+		item(pid, CAT_ABIL, "ab_buy", { image: "Gold Bar", customTitle: L(pid, "能力ポイントを買う", "Buy an ability point"), description: Profile.AP_COIN + L(pid, "コインで1AP", " coins for 1 AP"), canBuy: p.coin >= Profile.AP_COIN, buyButtonText: Profile.AP_COIN + L(pid, "コイン", " coins"), sortPriority: 20 })
+		item(pid, CAT_ABIL, "ab_reset", { image: "Book", customTitle: L(pid, "割り振りをやり直す", "Reset allocation"), description: L(pid, "全能力をFに戻し、使ったAPを全額返却", "All abilities back to F, full AP refund"), buyButtonText: L(pid, "リセット", "Reset"), sortPriority: 10 })
 	}
 
 	function buildShop(pid) {
-		buildMenu(pid)
+		buildOptions(pid)
 		const p = Profile.get(pid)
 		const d = draft(pid)
 		U.call("configureShopCategoryForPlayer", [pid, CAT_LAB, { customTitle: L(pid, "変化球ラボ", "Pitch Lab"), sortPriority: 40 }])
@@ -375,9 +443,10 @@ const UI = (function () {
 		buildShop(pid)
 		U.call("openShop", [pid, false, CAT_LAB])
 	}
+	// [B] オプション・能力・球種（試合参加やミニゲームはロビーで選ぶので出さない）
 	function openMenu(pid) {
 		buildShop(pid)
-		U.call("openShop", [pid, false, CAT_MENU])
+		U.call("openShop", [pid, false, CAT_OPT])
 	}
 
 	function result(pid, r) {
@@ -388,16 +457,12 @@ const UI = (function () {
 		}
 	}
 
-	// メニュー項目の実行（パッドからも呼ばれる）
+	// ロビーのエリア/パッドの実行
 	function menuAction(pid, key) {
-		if (key === "m_red" || key === "red") Game.joinTeam(pid, "red")
-		else if (key === "m_blue" || key === "blue") Game.joinTeam(pid, "blue")
-		else if (key === "m_stands" || key === "stands") Game.goStands(pid)
-		else if (key === "m_lobby" || key === "lobby") Game.leaveRole(pid, false)
-		else if (key === "m_bat") Game.requestBat(pid)
-		else if (key === "m_lang" || key === "lang") toggleLang(pid)
-		else if (key === "menu") openMenu(pid)
-		else if (key.indexOf("mg_") === 0) Minigames.start(pid, key.slice(3))
+		if (key === "red" || key === "blue") Match.enterArea(pid, key)
+		else if (key === "stands") Game.goStands(pid)
+		else if (key === "bat") Game.requestBat(pid)
+		else if (key === "lang") toggleLang(pid)
 		else if (key.indexOf("mg:") === 0) Minigames.start(pid, key.slice(3))
 	}
 
@@ -405,9 +470,33 @@ const UI = (function () {
 	function onShop(pid, cat, key, input) {
 		const val = input === undefined || input === null ? "" : String(input)
 		const d = draft(pid)
-		if (cat === CAT_MENU) {
-			menuAction(pid, key)
-			return
+		if (cat === CAT_OPT) {
+			if (key === "opt_pos") {
+				const i = posOptions(pid).indexOf(val)
+				if (i >= 0) {
+					Profile.setOpt(pid, "pos", Profile.POS_KEYS[i])
+					msg(pid, L(pid, "希望ポジション: ", "Preferred position: ") + val + (Match.memberOf(pid) ? L(pid, "（次の試合から反映）", " (applies from the next match)") : ""), "#9fd3ff")
+				}
+			} else if (key === "opt_fmode") {
+				const i2 = fmodeOptions(pid).indexOf(val)
+				if (i2 >= 0) {
+					Profile.setOpt(pid, "fmode", FMODE[i2])
+					msg(pid, L(pid, "守備操作モード: ", "Fielding mode: ") + val, "#9fd3ff")
+				}
+			} else if (key === "opt_npc") {
+				const i3 = npcOptions(pid).indexOf(val)
+				if (i3 >= 0) {
+					Profile.setOpt(pid, "npcLv", i3 + 1)
+					msg(pid, L(pid, "NPC難易度: ", "NPC level: ") + val + L(pid, "（1人プレイ時）", " (solo play)"), "#9fd3ff")
+				}
+			} else if (key === "opt_lang") {
+				const want = val === "English" ? "en" : "ja"
+				if (want !== BB_lang(pid)) toggleLang(pid)
+			}
+		} else if (cat === CAT_ABIL) {
+			if (key === "ab_buy") result(pid, Profile.buyAp(pid))
+			else if (key === "ab_reset") result(pid, Profile.resetAbil(pid))
+			else if (key.indexOf("ab_") === 0) result(pid, Profile.raiseAbil(pid, key.slice(3)))
 		}
 		if (cat === CAT_LAB) {
 			if (key === "lab_slot") {
@@ -435,7 +524,7 @@ const UI = (function () {
 			else if (key === "lab_wobble") setDraft(pid, { wobble: num(val) })
 			else if (key === "lab_test") {
 				Game.setCpuMode(pid, "draft")
-				msg(pid, L(pid, "🧪 CPUが試作球「", "🧪 The CPU will throw your prototype \"") + d.name + L(pid, "」を投げます。[B]でフリー打撃へ！", "\". Press [B] for free batting!"), "#ffd84a")
+				msg(pid, L(pid, "🧪 CPUが試作球「", "🧪 The CPU will throw your prototype \"") + d.name + L(pid, "」を投げます。ロビーのオレンジのパッドでフリー打撃へ！", "\". Step on the orange lobby pad for free batting!"), "#ffd84a")
 			} else if (key === "lab_save") {
 				const r = Profile.saveCustom(pid, d.slot, d)
 				result(pid, r)

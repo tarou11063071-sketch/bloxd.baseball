@@ -44,11 +44,17 @@ const Batting = (function () {
 		const id = U.call("attemptCreateMeshEntity", ["Box", { width: w, height: h, depth: d, diffuseColor: col, emissiveColor: col, meshOffset: [0, 0, 0], hideDist: 60 }, ""], null)
 		return id === undefined ? null : id
 	}
+	// ミートカーソルの大きさ（能力「ミート」で変わる）
+	function cdim(pid) {
+		const m = pid ? Profile.abilEff(pid, "contact") : 1
+		return { w: C.CURSOR_W * m, h: C.CURSOR_H * m }
+	}
 	function createCursor() {
 		deleteCursor()
 		const T = 0.025
-		const W = C.CURSOR_W,
-			H = C.CURSOR_H
+		const cd = cdim(batter)
+		const W = cd.w,
+			H = cd.h
 		const k = C.POWER_CURSOR_SCALE
 		const Y = [255, 225, 40],
 			O = [255, 120, 30]
@@ -65,8 +71,9 @@ const Batting = (function () {
 		const sig = Math.round(x * 200) + "," + Math.round(y * 200)
 		if (sig === lastCursorSig) return
 		lastCursorSig = sig
-		const W = C.CURSOR_W / 2,
-			H = C.CURSOR_H / 2
+		const cd = cdim(batter)
+		const W = cd.w / 2,
+			H = cd.h / 2
 		const k = C.POWER_CURSOR_SCALE
 		const off = [
 			[0, H],
@@ -178,8 +185,9 @@ const Batting = (function () {
 		}
 		const a = live.traj.arrive
 		const k = power ? C.POWER_CURSOR_SCALE : 1
-		const hw = (C.CURSOR_W / 2) * k + CFG.BALL.SIZE * 0.3
-		const hh = (C.CURSOR_H / 2) * k + CFG.BALL.SIZE * 0.3
+		const cd = cdim(pid)
+		const hw = (cd.w / 2) * k + CFG.BALL.SIZE * 0.3
+		const hh = (cd.h / 2) * k + CFG.BALL.SIZE * 0.3
 		const dxn = (a[0] - cursor.x) / hw
 		const dyn = (a[1] - cursor.y) / hh // + = ボールがカーソルより上（カーソルが下）→ フライ
 		if (Math.abs(dxn) > 1 || Math.abs(dyn) > 1) {
@@ -190,6 +198,13 @@ const Batting = (function () {
 		const r = Math.sqrt(dxn * dxn + dyn * dyn)
 		const core = r <= C.CORE_R && Math.abs(e) <= C.JUST_MS * 1.5
 		launch(Pitching.takeLive(), { e: e, dxn: dxn, dyn: dyn, r: r, core: core, power: power, timingText: timingText })
+	}
+	// NPC 打者のスイング（Match が投球の到達時刻に呼ぶ）。h=null は空振り
+	function npcSwing(h) {
+		const live = Pitching.getLive()
+		if (!live || live.swung || live.resolved || live.batterId !== null) return
+		live.swung = true
+		if (h) launch(Pitching.takeLive(), h)
 	}
 
 	// ---------------- 打球 ----------------
@@ -211,6 +226,7 @@ const Batting = (function () {
 		if (h.core) v *= C.CORE_BONUS
 		if (def.weight) v *= 1 - def.weight * 0.025 // 重い球は飛ばない
 		v *= Profile.condMult(pid, "BAT_MULT") // 調子
+		v *= pid ? Profile.abilEff(pid, "power") : h.vMult || 1 // 能力「パワー」
 		let la = 20 + 40 * h.dyn + U.rand(-4, 4)
 		if (h.core) la = U.rand(23, 33)
 		la = U.clamp(la, -20, 75)
@@ -244,6 +260,9 @@ const Batting = (function () {
 			result: null,
 			bounces: 0,
 			killAt: 0,
+			paId: live.paId,
+			match: !!live.match,
+			hold: false, // 人間の守備（ファインプレー/捕球待ち）で結果を保留中
 		}
 		Balls.move(rec, a)
 		rec.update = battedUpdate
@@ -260,9 +279,9 @@ const Batting = (function () {
 		const pos = { playerIdOrPos: a, maxHearDist: 80, refDistance: 12 }
 		U.call("broadcastSound", [HS[0], HS[1], HS[2] * (h.core ? 1.1 : 1), pos])
 		if (q > 0.45) U.call("broadcastSound", [HR[0], HR[1] * q, HR[2], pos])
-		if (h.core) U.call("shakePlayerCamera", [pid, 0.25, 180])
-		U.flash(pid, "middleTextLower", (h.core ? L(pid, "芯でとらえた！ ", "Sweet spot! ") : "") + L(pid, "打球速度 ", "Exit velo ") + Math.round(v * 3.6) + "km/h  " + h.timingText + (h.power ? L(pid, "（強振）", " (power)") : ""), 1400)
-		if (C.HIT_CAMERA && v >= C.HIT_CAMERA_MIN_SPEED && la > 5 && !tip) startCamera(pid, rec.id)
+		if (pid && h.core) U.call("shakePlayerCamera", [pid, 0.25, 180])
+		if (pid) U.flash(pid, "middleTextLower", (h.core ? L(pid, "芯でとらえた！ ", "Sweet spot! ") : "") + L(pid, "打球速度 ", "Exit velo ") + Math.round(v * 3.6) + "km/h  " + h.timingText + (h.power ? L(pid, "（強振）", " (power)") : ""), 1400)
+		if (pid && C.HIT_CAMERA && v >= C.HIT_CAMERA_MIN_SPEED && la > 5 && !tip) startCamera(pid, rec.id)
 		if (tip) finish({ kind: "foul", label: L(pid, "ファウルチップ", "Foul tip") })
 	}
 
@@ -304,19 +323,27 @@ const Batting = (function () {
 				p[2] = rec.pos[2]
 			}
 		}
+		// 人間の野手（守備モードB）の捕球チェック
+		if (s.match && !s.result && !s.passedFence) {
+			const c = Match.flightCheck(s, p, t)
+			if (c) finishFor(s, c)
+		}
 		// 地面
 		if (p[1] <= gt + r && !s.passedFence) {
 			p[1] = gt + r
 			if (!s.landed) {
 				s.landed = true
-				finish(judgeLanding(p, s, t))
+				s.landAt = t
+				let res = judgeLanding(p, s, t)
+				if (s.match && !s.result) res = Match.filterLanding(s, p, t, res) // null = 人間の守備待ち
+				if (res) finish(res)
 			}
 			s.bounces++
 			s.vel[1] = Math.abs(s.vel[1]) * C.BOUNCE
 			s.vel[0] *= C.ROLL_FRICTION
 			s.vel[2] *= C.ROLL_FRICTION
 			if (s.bounces >= 3 || U.len(s.vel) < 2) {
-				if (!s.killAt) s.killAt = t + 250
+				if (!s.killAt && !s.hold) s.killAt = t + 250
 			}
 		}
 		// バックネットより後ろ / 場外へ落下
@@ -328,7 +355,7 @@ const Batting = (function () {
 		Balls.move(rec, p)
 		Balls.trail(rec, s.passedFence ? [255, 215, 0] : [255, 255, 255], 4, 0.35)
 		// 結果が出たらテンポよく片付ける
-		if (s.result && !s.killAt) s.killAt = s.result.kind === "hr" ? t + 2200 : t + 1000
+		if (s.result && !s.killAt && !s.hold) s.killAt = s.result.kind === "hr" ? t + 2200 : t + 1000
 		if (s.killAt && t >= s.killAt) Balls.destroy(rec, s.result && s.result.kind === "hr" ? "homerun" : "landed")
 	}
 
@@ -348,21 +375,29 @@ const Batting = (function () {
 		if (Math.abs(pol.th) > 45) return { kind: "foul", label: L(pid, "ファウル", "Foul ball"), distM: distM }
 		const v = s.v
 		const fs = CFG.FIELDERS
+		// 試合中は守備側の野手の能力・人間の守備モードを反映（モードBの人間は自動判定しない）
+		const mods = []
+		for (let i = 0; i < fs.length; i++) mods.push(s.match ? Match.fielderMod(i) : { skip: false, mult: 1 })
 		if (s.launch < 10) {
 			// ゴロ：打球の進路に内野手がいればアウト
 			if (v < 20 && Math.random() < 0.8) return { kind: "out", label: L(pid, "ボテボテのゴロ…アウト", "Weak grounder... out"), distM: distM }
-			const reach = CFG.GROUNDER_REACH[0] + CFG.GROUNDER_REACH[1] / Math.max(10, v)
+			const reach0 = CFG.GROUNDER_REACH[0] + CFG.GROUNDER_REACH[1] / Math.max(10, v)
 			let best = null
+			let near = null
 			for (let i = 0; i < fs.length; i++) {
-				if (!fs[i].infield) continue
+				if (!fs[i].infield || mods[i].skip) continue
 				const d = Math.abs(s.spray - fs[i].angle)
 				if (d > 60) continue
 				const lateral = fs[i].dist * Math.sin(U.deg2rad(d))
-				if (lateral <= reach && (!best || lateral < best.l)) best = { f: fs[i], l: lateral }
+				const m = lateral - reach0 * mods[i].mult
+				if (!near || m < near.m) near = { i: i, m: m }
+				if (m <= 0 && (!best || lateral < best.l)) best = { f: fs[i], l: lateral, i: i }
 			}
-			if (best) return { kind: "out", label: L(pid, best.f.name + "ゴロ アウト", "Grounder to " + best.f.en + ", out"), distM: distM }
-			if (v > 42 && Math.abs(s.spray) > 37) return { kind: "double", label: L(pid, "線際を破るツーベース！", "Down the line! Double!"), bases: 2, distM: distM }
-			return { kind: "single", label: L(pid, "ゴロで抜けた！ヒット！", "Ground ball through! Single!"), bases: 1, distM: distM }
+			if (best) return { kind: "out", label: L(pid, best.f.name + "ゴロ アウト", "Grounder to " + best.f.en + ", out"), distM: distM, fi: best.i, ground: true }
+			const nf = near ? near.i : -1
+			const nm = near ? near.m : 99
+			if (v > 42 && Math.abs(s.spray) > 37) return { kind: "double", label: L(pid, "線際を破るツーベース！", "Down the line! Double!"), bases: 2, distM: distM, fi: nf, margin: nm, ground: true }
+			return { kind: "single", label: L(pid, "ゴロで抜けた！ヒット！", "Ground ball through! Single!"), bases: 1, distM: distM, fi: nf, margin: nm, ground: true }
 		}
 		// フライ・ライナー：落下点に間に合う野手がいればアウト
 		const hang = (t - s.launchAt) / 1000
@@ -370,20 +405,23 @@ const Batting = (function () {
 			lz = p[2] - Field.home()[2]
 		let best = null
 		for (let i = 0; i < fs.length; i++) {
+			if (mods[i].skip) continue
 			const fp = fielderPos(fs[i])
 			const d = Math.sqrt((fp[0] - lx) * (fp[0] - lx) + (fp[1] - lz) * (fp[1] - lz))
-			const margin = d - (CFG.FIELDER_REACH + CFG.FIELDER_SPEED * Math.max(0, hang - CFG.FIELDER_REACT))
-			if (!best || margin < best.m) best = { f: fs[i], m: margin }
+			const margin = d - (CFG.FIELDER_REACH + CFG.FIELDER_SPEED * mods[i].mult * Math.max(0, hang - CFG.FIELDER_REACT))
+			if (!best || margin < best.m) best = { f: fs[i], m: margin, i: i }
 		}
 		if (best && best.m <= 0) {
 			const kj = s.launch > 50 ? "ポップフライ" : s.launch > 22 ? "フライ" : "ライナー"
 			const ke = s.launch > 50 ? "Pop-up" : s.launch > 22 ? "Fly ball" : "Line drive"
-			return { kind: "out", label: L(pid, best.f.name + "への" + kj + " アウト", ke + " to " + best.f.en + ", out"), distM: distM }
+			return { kind: "out", label: L(pid, best.f.name + "への" + kj + " アウト", ke + " to " + best.f.en + ", out"), distM: distM, fi: best.i, fly: true }
 		}
-		if (pol.r < HD.BLOOP) return { kind: "single", label: L(pid, "ポテンヒット！", "Bloop single!"), bases: 1, distM: distM }
-		if (pol.r > HD.TRIPLE && Math.abs(pol.th) > 15) return { kind: "triple", label: L(pid, "スリーベースヒット！！", "Triple!!"), bases: 3, distM: distM }
-		if (pol.r >= HD.DOUBLE || (best && best.m > HD.GAP)) return { kind: "double", label: L(pid, "ツーベースヒット！", "Double!"), bases: 2, distM: distM }
-		return { kind: "single", label: L(pid, "クリーンヒット！", "Clean single!"), bases: 1, distM: distM }
+		const fi = best ? best.i : -1
+		const fm = best ? best.m : 99
+		if (pol.r < HD.BLOOP) return { kind: "single", label: L(pid, "ポテンヒット！", "Bloop single!"), bases: 1, distM: distM, fi: fi, margin: fm }
+		if (pol.r > HD.TRIPLE && Math.abs(pol.th) > 15) return { kind: "triple", label: L(pid, "スリーベースヒット！！", "Triple!!"), bases: 3, distM: distM, fi: fi, margin: fm }
+		if (pol.r >= HD.DOUBLE || (best && best.m > HD.GAP)) return { kind: "double", label: L(pid, "ツーベースヒット！", "Double!"), bases: 2, distM: distM, fi: fi, margin: fm }
+		return { kind: "single", label: L(pid, "クリーンヒット！", "Clean single!"), bases: 1, distM: distM, fi: fi, margin: fm }
 	}
 
 	// 重力 + 空気抵抗（加速度 = -k|v|v）
@@ -442,9 +480,13 @@ const Batting = (function () {
 	}
 
 	function finish(res) {
-		const s = active
-		if (!s || s.result) return
+		finishFor(active, res)
+	}
+	// 保留していた打球の結果を確定（ボールが消えた後でも呼べる）
+	function finishFor(s, res) {
+		if (!s || s.result || !res) return
 		s.result = res
+		s.hold = false
 		Game.onBattedResult(s, res)
 	}
 
@@ -459,6 +501,11 @@ const Batting = (function () {
 		enter: enter,
 		exit: exit,
 		swing: swing,
+		npcSwing: npcSwing,
+		finishFor: finishFor,
+		activeBall: function () {
+			return active
+		},
 		hasActiveBall: hasActiveBall,
 		stepPhysics: stepPhysics,
 		projectLanding: projectLanding,

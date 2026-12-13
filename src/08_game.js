@@ -1,43 +1,41 @@
 // =====================================================================
-// 08_game.js — 試合進行
-//  - フリー打撃（/bat, 順番待ちあり）
-//  - チーム戦（ロビーの赤/青パッドで参加）：打順・ネクストバッターズサークル・
-//    走者と得点・3アウトで攻守交代（守備側の誰かが /pitch すれば人間投手）
+// 08_game.js — スタジアムの使い分けと結果の振り分け
+//  - フリー打撃（ロビーのパッド / /bat、順番待ちあり）と人間投手（/pitch）
 //  - スタジアムを使う練習ミニゲーム（ホームラン競争・実践打撃）は field を占有する
+//  - 本格試合（チーム戦）は 12_match.js の Match が担当。試合中は投球/打球の結果を Match へ渡す
 // =====================================================================
 
 const Game = (function () {
 	let batterId = null
 	let queue = [] // フリー打撃の順番待ち
 	let count = { b: 0, s: 0, o: 0 }
-	let inning = 1
-	let top = true // 表(赤の攻撃) / 裏(青の攻撃)
-	const teams = { red: [], blue: [] }
-	const orderIdx = { red: 0, blue: 0 }
-	const score = { red: 0, blue: 0 }
-	let battingTeam = "red"
-	let bases = [false, false, false]
+	let freePa = 1 // フリー打撃の打席番号
 	let practice = null // { pid, type } スタジアム練習中
 	let onDeckPid = null
 	const cpuModes = {}
 	const strikeRates = {}
 
 	function batter() {
-		return batterId
+		return Match.active() ? Match.batterPid() : batterId
+	}
+	// 打者（人間 or NPC）が打席にいて投球してよいか
+	function atBat() {
+		return Match.active() ? Match.atBat() : batterId !== null
+	}
+	function paId() {
+		return Match.active() ? Match.paId() : freePa
 	}
 	function name(pid) {
 		return U.call("getEntityName", [pid], "Player") || "Player"
 	}
 	function teamOf(pid) {
-		if (teams.red.indexOf(pid) !== -1) return "red"
-		if (teams.blue.indexOf(pid) !== -1) return "blue"
-		return null
+		return Match.teamOf(pid)
 	}
 	function teamName(team, pid) {
 		return team === "red" ? L(pid, "赤チーム", "Red") : L(pid, "青チーム", "Blue")
 	}
 	function matchActive() {
-		return teams.red.length + teams.blue.length > 0
+		return Match.active()
 	}
 	function cpuMode(pid) {
 		if (practice && practice.pid === pid && practice.cpuMode) return practice.cpuMode
@@ -47,6 +45,7 @@ const Game = (function () {
 		cpuModes[pid] = m
 	}
 	function cpuStrikeRate(pid) {
+		if (Match.active()) return Match.cpuStrikeRate()
 		if (practice && practice.pid === pid && practice.strikeRate) return practice.strikeRate
 		return strikeRates[pid] || CFG.PITCH.CPU_STRIKE_RATE
 	}
@@ -54,7 +53,13 @@ const Game = (function () {
 		strikeRates[pid] = r
 	}
 	function getCount() {
-		return { b: count.b, s: count.s, o: count.o, inning: inning, top: top, bases: bases.slice(), score: { red: score.red, blue: score.blue }, battingTeam: battingTeam }
+		if (Match.active()) return Match.getCount()
+		return { b: count.b, s: count.s, o: count.o }
+	}
+	// 投球の補正：能力(球速)＋試合中はスタミナ
+	function adjustPitch(def, pitcherId) {
+		if (Match.active()) return Match.adjustPitch(def)
+		return pitcherId ? Pitches.adjust(def, Profile.abilEff(pitcherId, "velo"), 1) : def
 	}
 	function queueOf() {
 		return queue.slice()
@@ -82,6 +87,7 @@ const Game = (function () {
 	}
 	function goStands(pid) {
 		if (!Field.getOrigin()) return
+		if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, true)
 		leaveRole(pid, true)
 		tp(pid, Field.standsSpot(Math.random() < 0.5 ? 1 : -1))
 		UI.setRole(pid, "none")
@@ -96,11 +102,12 @@ const Game = (function () {
 	function requestBat(pid) {
 		if (!Field.isReady()) return notReady(pid)
 		if (batterId === pid) return
-		if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
 		if (matchActive() || practice) {
-			U.call("sendMessage", [pid, L(pid, "⚾ 試合/練習でスタジアム使用中です。チームに入るか、ミニゲームで遊んでね", "⚾ The stadium is in use (match/practice). Join a team or play a minigame."), { color: "#ff9f9f" }])
+			U.call("sendMessage", [pid, L(pid, "⚾ 試合/練習でスタジアム使用中です。チームエリアに入るか、ミニゲームで遊んでね", "⚾ The stadium is in use (match/practice). Join a team or play a minigame."), { color: "#ff9f9f" }])
 			return
 		}
+		if (Match.memberOf(pid)) return
+		if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
 		if (Pitching.human() === pid) leaveRole(pid, true)
 		if (batterId === null) startBatter(pid)
 		else if (queue.indexOf(pid) === -1) {
@@ -112,6 +119,7 @@ const Game = (function () {
 	}
 	function startBatter(pid) {
 		batterId = pid
+		freePa++
 		if (onDeckPid === pid) onDeckPid = null
 		count.b = 0
 		count.s = 0
@@ -132,124 +140,19 @@ const Game = (function () {
 		Pitching.abort()
 		Batting.exit(pid)
 		if (U.isPlayerOnline(pid)) {
-			UI.setRole(pid, teamOf(pid) ? "team" : "none")
-			if (teamOf(pid)) tp(pid, Field.onDeck(teamOf(pid) === "red" ? 1 : -1))
-			else if (!practice) teleportLobby(pid)
+			UI.setRole(pid, Match.memberOf(pid) || Match.isWaiting(pid) ? "team" : "none")
+			if (!practice) teleportLobby(pid)
 		}
 		updateBoard()
 	}
-	// 次の打者をネクストバッターズサークルへ
-	function nextBatterCandidate() {
-		if (matchActive()) {
-			const list = teams[battingTeam]
-			if (list.length === 0) return null
-			return list[(orderIdx[battingTeam] + (batterId ? 1 : 0)) % list.length]
-		}
-		return queue.length > 0 ? queue[0] : null
-	}
+	// 次の打者をネクストバッターズサークルへ（フリー打撃の順番待ち）
 	function sendOnDeck() {
-		const n = nextBatterCandidate()
+		const n = queue.length > 0 ? queue[0] : null
 		if (!n || n === batterId || n === onDeckPid) return
 		onDeckPid = n
-		const sideT = teamOf(n) === "blue" ? -1 : 1
-		tp(n, Field.onDeck(sideT))
+		tp(n, Field.onDeck(1))
 		U.flash(n, "middleTextUpper", L(n, "ネクストバッター！ サークルで準備", "On deck! Get ready in the circle"), 2000)
 		U.call("sendMessage", [n, L(n, "🟡 次の打者です。ネクストバッターズサークルで待機中…", "🟡 You're on deck. Waiting in the on-deck circle..."), { color: "#ffd84a" }])
-	}
-
-	// ---------------- チーム戦 ----------------
-	function joinTeam(pid, team) {
-		if (!Field.isReady()) return notReady(pid)
-		if (teamOf(pid) === team) return
-		leaveRole(pid, true)
-		if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
-		const wasActive = matchActive()
-		teams[team].push(pid)
-		UI.setRole(pid, "team")
-		msgEach("⚾ " + name(pid) + " が" + teamName(team, null) + "に参加！（赤" + teams.red.length + " vs 青" + teams.blue.length + "）", "⚾ " + name(pid) + " joined " + (team === "red" ? "Red" : "Blue") + " (Red " + teams.red.length + " vs Blue " + teams.blue.length + ")", team === "red" ? "#ff7b7b" : "#7bb8ff")
-		if (!wasActive) {
-			// 試合開始：フリー打撃・順番待ちを解散
-			if (batterId && !teamOf(batterId)) endBatter()
-			for (let i = 0; i < queue.length; i++) UI.setRole(queue[i], "none")
-			queue = []
-			resetMatch()
-			flashEach("middleTextUpper", "プレイボール！", "Play ball!", 1800)
-		}
-		tp(pid, Field.onDeck(team === "red" ? 1 : -1))
-		U.after(800, nextMatchBatter)
-	}
-	function resetMatch() {
-		count = { b: 0, s: 0, o: 0 }
-		inning = 1
-		top = true
-		score.red = 0
-		score.blue = 0
-		bases = [false, false, false]
-		battingTeam = teams.red.length > 0 ? "red" : "blue"
-		orderIdx.red = 0
-		orderIdx.blue = 0
-	}
-	function nextMatchBatter() {
-		if (!matchActive() || batterId !== null || practice) return
-		if (teams[battingTeam].length === 0) battingTeam = battingTeam === "red" ? "blue" : "red"
-		const list = teams[battingTeam]
-		if (list.length === 0) return
-		const pid = list[orderIdx[battingTeam] % list.length]
-		if (Pitching.human() === pid) leaveRole(pid, true)
-		startBatter(pid)
-	}
-	function leaveTeam(pid) {
-		const t = teamOf(pid)
-		if (!t) return
-		teams[t].splice(teams[t].indexOf(pid), 1)
-		if (!matchActive()) {
-			msgEach("⚾ 試合終了！ 赤 " + score.red + " - " + score.blue + " 青", "⚾ Game over! Red " + score.red + " - " + score.blue + " Blue", "#ffd84a")
-			resetMatch()
-		}
-	}
-	function advance(n, batterToo) {
-		let runs = 0
-		const nb = [false, false, false]
-		for (let i = 2; i >= 0; i--) {
-			if (!bases[i]) continue
-			const to = i + n
-			if (to >= 3) runs++
-			else nb[to] = true
-		}
-		if (batterToo) {
-			if (n >= 4) runs++
-			else nb[n - 1] = true
-		}
-		bases = nb
-		return runs
-	}
-	function walk() {
-		let runs = 0
-		if (bases[0]) {
-			if (bases[1]) {
-				if (bases[2]) runs = 1
-				bases[2] = true
-			}
-			bases[1] = true
-		}
-		bases[0] = true
-		return runs
-	}
-	function addRuns(n) {
-		if (!matchActive() || n <= 0) return
-		score[battingTeam] += n
-		flashEach("middleTextTop", n + "点！ 赤 " + score.red + " - " + score.blue + " 青", n + " run(s)! Red " + score.red + " - " + score.blue + " Blue", 2500)
-	}
-	function switchSides() {
-		count.o = 0
-		bases = [false, false, false]
-		const other = battingTeam === "red" ? "blue" : "red"
-		if (teams[other].length > 0) battingTeam = other
-		if (battingTeam === "red") inning++
-		top = battingTeam === "red"
-		U.after(900, function () {
-			flashEach("middleTextUpper", "スリーアウト！チェンジ（" + inning + "回" + (top ? "表" : "裏") + "）", "Three outs! Change (inning " + inning + (top ? " top" : " bottom") + ")", 1600)
-		})
 	}
 
 	// ---------------- 投手 ----------------
@@ -265,8 +168,8 @@ const Game = (function () {
 			U.call("sendMessage", [pid, L(pid, "⚾ スタジアムは練習で使用中です", "⚾ The stadium is in use for practice"), { color: "#ff9f9f" }])
 			return
 		}
-		if (matchActive() && teamOf(pid) === battingTeam) {
-			U.call("sendMessage", [pid, L(pid, "⚾ 攻撃中のチームは投げられません", "⚾ Your team is batting"), { color: "#ff9f9f" }])
+		if (matchActive() || Match.memberOf(pid)) {
+			U.call("sendMessage", [pid, L(pid, "⚾ 試合中の投手は自動で決まります（[B]オプションで希望ポジション「投手」）", "⚾ In a match the pitcher is chosen automatically (set your position to Pitcher with [B])"), { color: "#ff9f9f" }])
 			return
 		}
 		if (batterId === pid) endBatter()
@@ -295,6 +198,7 @@ const Game = (function () {
 		U.call("setClientOption", [pid, "crosshairText", ""])
 	}
 	function leaveRole(pid, silent) {
+		if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, true)
 		if (practice && practice.pid === pid) Minigames.stop(pid, true)
 		if (batterId === pid) endBatter()
 		if (Pitching.human() === pid) {
@@ -302,7 +206,6 @@ const Game = (function () {
 			Pitching.clearHuman()
 			restoreMove(pid)
 		}
-		if (teamOf(pid)) leaveTeam(pid)
 		removeFromQueue(pid)
 		UI.setRole(pid, "none")
 		if (!silent) teleportLobby(pid)
@@ -315,7 +218,7 @@ const Game = (function () {
 			notReady(pid)
 			return false
 		}
-		if (matchActive() || (batterId && batterId !== pid) || (practice && practice.pid !== pid) || Pitching.human()) {
+		if (matchActive() || Match.memberOf(pid) || (batterId && batterId !== pid) || (practice && practice.pid !== pid) || Pitching.human()) {
 			U.call("sendMessage", [pid, L(pid, "⚾ スタジアムが使用中です。少し待ってね", "⚾ The stadium is busy. Try again soon."), { color: "#ff9f9f" }])
 			return false
 		}
@@ -333,8 +236,27 @@ const Game = (function () {
 
 	// ---------------- カウント・結果 ----------------
 	function updateBoard() {
-		Field.setLamps(count.b, count.s, count.o)
+		const c = getCount()
+		Field.setLamps(c.b, c.s, c.o)
 		UI.refreshAllHud()
+	}
+	// 試合開始時：フリー打撃・順番待ち・スタジアム練習・フリーの人間投手を解散
+	function clearForMatch() {
+		if (practice) Minigames.stop(practice.pid, false)
+		if (batterId !== null) endBatter()
+		for (let i = 0; i < queue.length; i++) UI.setRole(queue[i], Match.memberOf(queue[i]) ? "team" : "none")
+		queue = []
+		onDeckPid = null
+		count = { b: 0, s: 0, o: 0 }
+		const h = Pitching.human()
+		if (h !== null) {
+			Pitching.abort()
+			Pitching.clearHuman()
+			restoreMove(h)
+			UI.setRole(h, Match.memberOf(h) || Match.isWaiting(h) ? "team" : "none")
+			teleportLobby(h)
+		}
+		Pitching.abort()
 	}
 	function tell(pids, option, fn, ms) {
 		for (let i = 0; i < pids.length; i++) if (pids[i]) U.flash(pids[i], option, fn(pids[i]), ms)
@@ -344,6 +266,10 @@ const Game = (function () {
 	}
 
 	function onPitchResult(live, outcome, inZone) {
+		if (live.match) {
+			if (Match.active()) Match.onPitchResult(live, outcome, inZone)
+			return
+		}
 		const b = live.batterId
 		const pp = live.pitcherId
 		const who = [b, pp]
@@ -372,7 +298,6 @@ const Game = (function () {
 				}, 1400)
 				Profile.stats(b).bb++
 				Profile.reward(b, 5, 3)
-				addRuns(walk())
 				paOver = true
 			} else
 				tell(who, "middleTextUpper", function (p) {
@@ -413,6 +338,10 @@ const Game = (function () {
 	}
 
 	function onBattedResult(s, res) {
+		if (s.match) {
+			if (Match.active()) Match.onBattedResult(s, res)
+			return
+		}
 		const b = s.pid
 		const pp = s.pitcherId
 		const who = [b, pp]
@@ -472,7 +401,6 @@ const Game = (function () {
 				tell(who, "middleTextLower", info, 2800)
 				msgEach("🎆 " + name(b) + " のホームラン！ 飛距離 " + res.distM + "m", "🎆 " + name(b) + " homers! " + res.distM + "m", "#ffd84a")
 				Profile.reward(b, 40, 30)
-				addRuns(advance(4, true))
 			} else {
 				const R = { single: [15, 10, 1], double: [20, 14, 2], triple: [25, 18, 3] }[res.kind] || [15, 10, 1]
 				const C = CFG.SOUNDS.CHEER
@@ -482,7 +410,6 @@ const Game = (function () {
 				}, 1500)
 				tell(who, "middleTextLower", info, 1600)
 				Profile.reward(b, R[0], R[1])
-				addRuns(advance(R[2], true))
 			}
 		}
 		if (paOver) endPA()
@@ -495,18 +422,6 @@ const Game = (function () {
 		count.b = 0
 		count.s = 0
 		if (batterId) Profile.save(batterId)
-		if (matchActive()) {
-			const t = teamOf(batterId) || battingTeam
-			orderIdx[t] = (orderIdx[t] + 1) % Math.max(1, teams[t].length)
-			const threeOuts = count.o >= 3
-			if (threeOuts) switchSides()
-			U.after(1300, function () {
-				if (batterId !== null) endBatter()
-				onDeckPid = null
-				nextMatchBatter()
-			})
-			return
-		}
 		if (count.o >= 3) {
 			count.o = 0
 			U.after(900, function () {
@@ -536,12 +451,21 @@ const Game = (function () {
 			})
 	}
 	function onLeave(pid) {
+		Match.onLeave(pid)
 		leaveRole(pid, true)
 		Profile.forget(pid)
 	}
 
 	return {
 		batter: batter,
+		atBat: atBat,
+		paId: paId,
+		adjustPitch: adjustPitch,
+		clearForMatch: clearForMatch,
+		tp: tp,
+		freeBatter: function () {
+			return batterId
+		},
 		cpuMode: cpuMode,
 		setCpuMode: setCpuMode,
 		cpuStrikeRate: cpuStrikeRate,
@@ -551,7 +475,9 @@ const Game = (function () {
 		requestBat: requestBat,
 		requestPitch: requestPitch,
 		leaveRole: leaveRole,
-		joinTeam: joinTeam,
+		joinTeam: function (pid, team) {
+			Match.enterArea(pid, team)
+		},
 		teamOf: teamOf,
 		teamName: teamName,
 		goStands: goStands,

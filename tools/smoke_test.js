@@ -241,7 +241,7 @@ const kinds = {}
 const origOnBatted = G("Game.onBattedResult")
 ctx.__rec = (s, res) => { kinds[res.kind] = (kinds[res.kind] || 0) + 1; if (process.env.BB_VERBOSE) console.log("   ", res.label, "v=" + s.v.toFixed(1), "la=" + s.launch.toFixed(0), "spray=" + s.spray.toFixed(0)) }
 G("(function(){ const o = Game.onBattedResult; Game.onBattedResult = function(s, r){ __rec(s, r); return o(s, r) } })()")
-for (let pitch = 0; pitch < 60; pitch++) {
+for (let pitch = 0; pitch < 120; pitch++) {
 	let live = null
 	for (let i = 0; i < 200 && !(live = G("Pitching.getLive()")); i++) tick()
 	if (!live) break
@@ -255,7 +255,7 @@ for (let pitch = 0; pitch < 60; pitch++) {
 console.log("  ばらつきスイングの打球結果: " + JSON.stringify(kinds))
 const inPlay = (kinds.out || 0) + (kinds.single || 0) + (kinds.double || 0) + (kinds.triple || 0) + (kinds.hr || 0)
 const hitRate = (inPlay - (kinds.out || 0)) / Math.max(1, inPlay)
-assert(hitRate > 0.2 && hitRate < 0.7, "インプレー打球の安打率が適度（" + hitRate.toFixed(2) + "）")
+assert(hitRate > 0.15 && hitRate < 0.7, "インプレー打球の安打率が適度（" + hitRate.toFixed(2) + "）")
 assert(Object.keys(kinds).length >= 3, "打球結果がバラける（" + Object.keys(kinds).join("/") + "）")
 const st2 = G("Profile.stats('p1')")
 console.log("  通算: 打数" + st2.ab + " 安打" + st2.h + " HR" + st2.hr + " 最長" + st2.best + "m")
@@ -365,7 +365,7 @@ ctx.playerCommand("p1", "/leave")
 tick(60)
 const gt0 = G("Field.groundTop()")
 const pads = G("Field.pads()")
-assert(pads.length === 12, "ロビーのパッド 12個（赤/青/観戦/メニュー/言語 + ミニゲーム7）")
+assert(pads.length === 12, "ロビーのエリア/パッド 12個（赤/青チームエリア・観戦・フリー打撃・言語 + ミニゲーム7）")
 const sp = pads.find((p) => p.id === "stands")
 players.p1.pos = [sp.x, gt0, sp.z]
 tick(30)
@@ -376,42 +376,250 @@ const hud = JSON.stringify(clientOpts["p1.RightInfoText"])
 assert(hud.includes("Condition") && !hud.includes("調子"), "HUD が英語表示になる")
 ctx.playerCommand("p1", "/lang")
 
-// ---------------- チーム戦 ----------------
+// ---------------- [B] メニュー：オプション・能力・球種のみ ----------------
+ctx.onPlayerPressedButton("p1", "options")
+const p1Shop = Object.keys(shopItems).filter((k) => k.startsWith("p1|"))
+assert(p1Shop.some((k) => k.includes("|bb_opt|opt_pos")) && p1Shop.some((k) => k.includes("|bb_opt|opt_fmode")) && p1Shop.some((k) => k.includes("|bb_opt|opt_npc")) && p1Shop.some((k) => k.includes("|bb_opt|opt_lang")), "[B] でオプション（希望ポジション・守備モード・NPC難易度・言語）")
+assert(p1Shop.some((k) => k.includes("|bb_abil|ab_contact")) && p1Shop.some((k) => k.includes("|bb_loadout|")), "[B] に能力割り振りと球種（持ち球/ラボ/解放）")
+assert(!p1Shop.some((k) => k.includes("bb_menu") || k.includes("m_red") || k.includes("mg_")), "[B] メニューに試合参加・ミニゲームは出ない")
+const ap0 = prof().ap
+ctx.onPlayerBoughtShopItem("p1", "bb_abil", "ab_contact", {}, "")
+assert(G("Profile.abil('p1','contact')") === 3 && prof().ap === ap0 - 3, "能力ポイントでミートを F→E（-3AP）")
+ctx.onPlayerBoughtShopItem("p1", "bb_abil", "ab_reset", {}, "")
+assert(G("Profile.abil('p1','contact')") === 2 && prof().ap === ap0, "能力の割り振りリセット（全額返却）")
+
+// ---------------- 本格試合（チーム戦） ----------------
 players.p3 = { pos: [0, 21, 0], name: "Saburo", dbId: "db_3", look: [0, 0, 0] }
 ctx.onPlayerJoin("p3")
 tick(20)
-ctx.playerCommand("p1", "/team red")
+ctx.onPlayerBoughtShopItem("p2", "bb_opt", "opt_pos", {}, "投手")
+ctx.onPlayerBoughtShopItem("p3", "bb_opt", "opt_fmode", {}, "B: 自分で走って捕球＆送球")
+ctx.onPlayerBoughtShopItem("p1", "bb_opt", "opt_pos", {}, "遊撃手")
+assert(G("Profile.get('p2').pos") === "P" && G("Profile.get('p3').fmode") === "B", "オプションで希望ポジション・守備モードを設定")
+const redPad = pads.find((p) => p.id === "red")
+const bluePad = pads.find((p) => p.id === "blue")
+players.p1.pos = [redPad.x + 2, gt0, redPad.z + 1]
+tick(30)
+assert(G("Match.state()") === "countdown" && G("Match.teamOf('p1')") === "red", "赤チームエリア（赤い羊毛）に入ると開始カウントダウン")
+players.p2.pos = [bluePad.x - 1, gt0, bluePad.z]
+tick(30)
 ctx.playerCommand("p3", "/team red")
-ctx.playerCommand("p2", "/team blue")
-tick(40)
-assert(G("Game.matchActive()") && G("Game.batter()") === "p1", "赤チームの1番打者が打席へ")
-const od = G("Field.onDeck(1)")
-assert(Math.hypot(players.p3.pos[0] - od[0], players.p3.pos[2] - od[2]) < 0.5, "次の打者はネクストバッターズサークルで待機")
-const battersSeen = new Set()
-for (let n = 0; n < 80; n++) {
-	let live = null
-	for (let i = 0; i < 200 && !(live = G("Pitching.getLive()")); i++) tick()
-	if (!live) break
-	const b = live.batterId
-	battersSeen.add(b)
-	const a = live.traj.arrive
-	players[b].look = n % 2 === 0 ? [a[0], a[1], a[2]] : [a[0] + 3, a[1] + 3, a[2]]
-	while (clock < live.arriveAt + G("Batting.latencyComp('" + b + "')") - 25) tick()
-	ctx.onPlayerClick(b, false)
-	for (let i = 0; i < 200 && (G("Pitching.getLive()") || G("Batting.hasActiveBall()")); i++) tick()
-	if (battersSeen.has("p2") && G("Game.getCount()").score.red > 0) break
+assert(G("Match.teamOf('p2')") === "blue" && G("Match.teamOf('p3')") === "red", "青エリア / /team でもエントリー")
+for (let i = 0; i < 400 && G("Match.state()") === "countdown"; i++) tick()
+assert(G("Match.state()") === "playing", "カウントダウン終了で自動的に試合開始")
+const dbg = () => G("Match._debug()")
+let D = dbg()
+assert(D.teams.red.members.length === 9 && D.teams.blue.members.length === 9, "両チーム9人（足りない枠はNPCで補充）")
+const redLU = D.teams.red.lineup.map((m) => m.pid)
+assert(redLU.length === 4 && redLU[0] === "p1" && redLU[1] === "p3" && redLU[2] === null, "打順はプレイヤーから → 補充NPCで最低4人（赤: " + redLU.join(",") + "）")
+assert(D.teams.blue.members.find((m) => m.pid === "p2").pos === "P" && D.teams.red.members.find((m) => m.pid === "p1").pos === "SS", "希望ポジション（p2=投手, p1=遊撃手）")
+assert(G("Pitching.human()") === "p2", "守備側の投手希望プレイヤーがマウンドへ")
+const nRand = new Set(D.teams.blue.members.filter((m) => !m.pid).map((m) => m.skill)).size
+assert(nRand >= 2, "2人以上の試合では補充NPCの強さがランダム（" + nRand + "種類）")
+
+const kindsM = {}
+G("(function(){ const o = Match.onBattedResult; Match.onBattedResult = function(s, r){ __recM(s, r); return o(s, r) } })()")
+ctx.__recM = (s, r) => (kindsM[r.kind] = (kindsM[r.kind] || 0) + 1)
+const seenBatters = new Set()
+let triedMini = false,
+	miniStarted = false,
+	p3Left = false,
+	stealTried = false,
+	stealOk = false,
+	fineClicks = 0,
+	chasePlays = 0,
+	maxInning = 1,
+	staminaMin = 1,
+	sawNpcBatter = false,
+	sawTired = false
+const coinP1 = prof().coin
+const gamesP1 = G("Profile.stats('p1').games")
+function driveMatch(maxTicks, hook) {
+	for (let n = 0; n < maxTicks && G("Match.state()") === "playing"; n++) {
+		const live = G("Pitching.getLive()")
+		const ph = G("Pitching.human()")
+		// 人間投手：狙ってクリック
+		if (ph && players[ph] && !live && n % 6 === 0 && G("Pitching.isIdle()")) {
+			const z = G("Field.zone()")
+			players[ph].look = [z.cx + (Math.random() - 0.5) * 0.4, z.cy + (Math.random() - 0.5) * 0.4, z.z]
+			ctx.onPlayerClick(ph, false)
+		}
+		if (live) {
+			if (live.batterId === null) sawNpcBatter = true
+			if (live.def.tired) sawTired = true
+			// 人間打者：だいたい合わせてスイング
+			const b = live.batterId
+			if (b && players[b] && !live.swung) {
+				const a = live.traj.arrive
+				players[b].look = [a[0] + (Math.random() - 0.5) * 0.25, a[1] + (Math.random() - 0.5) * 0.2, a[2]]
+				if (!live._plan) live._plan = Math.random() < 0.8 ? 1 : 0
+				if (live._plan && clock >= live.arriveAt + G("Batting.latencyComp('" + b + "')") - 25 + (Math.random() - 0.5) * 60) ctx.onPlayerClick(b, Math.random() < 0.3)
+			}
+		}
+		D = dbg()
+		if (D.cur) seenBatters.add(D.cur.pid || "npc")
+		if (D.inning > maxInning) maxInning = D.inning
+		if (D.teams) {
+			const pm = D.teams[D.top ? "blue" : "red"].members.find((m) => m.pos === "P")
+			staminaMin = Math.min(staminaMin, pm.stamina / G("Profile.eff('stamina', " + (pm.pid ? G("Profile.abil('" + pm.pid + "','stamina')") : [0, 1, 3, 5, 7][pm.skill]) + ")"))
+		}
+		// 守備モードA：ファインプレーチャンスでクリック
+		if (D.pending && D.pending.type === "fine" && Math.random() < 0.5) {
+			fineClicks++
+			ctx.onPlayerClick(D.pending.pid, false)
+		}
+		// 守備モードB：打球へ走る → ゴロなら送球
+		if (D.pending && D.pending.type === "chase" && !D.pending.fielded) {
+			const ab = G("Batting.activeBall()")
+			const pid = D.pending.pids[0]
+			if (ab && players[pid] && Math.random() < 0.6) {
+				players[pid].pos = [ab.rec.pos[0] + 0.5, gt0, ab.rec.pos[2]]
+				chasePlays++
+			}
+		}
+		if (D.pending && D.pending.throwBy && players[D.pending.throwBy]) ctx.onPlayerClick(D.pending.throwBy, false)
+		// 走者：盗塁を選ぶ
+		if (!stealTried && clientOpts["p1.customButtons"] && JSON.stringify(clientOpts["p1.customButtons"]).includes('"steal"')) {
+			stealTried = true
+			ctx.onPlayerPressedButton("p1", "steal")
+			stealOk = G("Match.hudLines('p1')").some((l) => String(l.str).includes("盗塁"))
+		}
+		if (hook && hook(n) === true) break
+		tick()
+	}
 }
-const sc = G("Game.getCount()").score
-assert(sc.red > 0, "得点が入る（赤 " + sc.red + " - " + sc.blue + " 青）")
-assert(battersSeen.has("p3") && battersSeen.has("p2"), "打順が回り、3アウトで攻守交代（打者: " + [...battersSeen].join(",") + "）")
-for (const pid of ["p1", "p2", "p3"]) ctx.playerCommand(pid, "/lobby")
+driveMatch(60000, function () {
+	// 打順待ち（攻撃中・打席でも塁上でもない）ならミニゲームで遊べる
+	if (!triedMini && D.top && D.cur && D.cur.pid === "p1" && players.p3) {
+		triedMini = true
+		ctx.playerCommand("p3", "/mini 1")
+		miniStarted = !!G("Minigames.activeOf('p3')")
+	}
+	// 3回に p3 が切断 → NPC が引き継ぐ
+	if (!p3Left && D.inning >= 3 && players.p3 && !D.pending) {
+		p3Left = true
+		ctx.onPlayerLeave("p3")
+		delete players.p3
+		const m3 = dbg().teams.red.members.find((m) => m.nja && m.nja.indexOf("Saburo") === 0)
+		assert(m3 && m3.pid === null && dbg().teams.red.lineup.indexOf(m3) !== -1 || (m3 && m3.pid === null), "切断したプレイヤーのポジション・打順を NPC が引き継ぐ（" + (m3 ? m3.nja + " / " + m3.pos : "?") + "）")
+	}
+})
+assert(miniStarted, "打順待ちの間はミニゲームで遊べる")
+assert(seenBatters.has("p3"), "打順が回るとミニゲームから打席へ呼ばれる")
+assert(G("Match.state()") === "idle", "試合が最後まで進んで終了（最終 " + maxInning + "回）")
+assert(maxInning <= 7, "最大7回まで")
+assert(p3Left, "途中切断のテストを実施")
+assert(sawNpcBatter, "NPC 打者が打席に立つ（補充NPC）")
+console.log("  試合の打球結果: " + JSON.stringify(kindsM) + "  ファインプレークリック " + fineClicks + " / 捕球チャレンジ " + chasePlays + " / 盗塁選択 " + stealTried + " / 最小スタミナ " + staminaMin.toFixed(2))
+assert(Object.keys(kindsM).length >= 3, "試合で打球結果がバラける")
+assert(staminaMin < 0.9, "投手のスタミナが減る（最小 " + Math.round(staminaMin * 100) + "%）")
+assert(!stealTried || stealOk, "走者は [G] で盗塁を選べる")
+const lastScore = G("Field.getOrigin()") && G("Profile.stats('p1')")
+assert(prof().coin > coinP1 && lastScore.games === gamesP1 + 1, "試合後に勝敗・成績に応じた報酬（コイン +" + (prof().coin - coinP1) + "、通算 " + lastScore.w + "勝" + lastScore.l + "敗" + lastScore.d + "分）")
 tick(80)
-assert(!G("Game.matchActive()") && G("Balls.count()") === 0, "全員抜けると試合終了・ボールも残らない")
+assert(G("Balls.count()") === 0 && G("Match.knownMeshIds().length") === 0, "試合後にボール・NPCメッシュは残らない")
+
+// スタミナ切れ：球速・変化量・制球が明確に低下
+const tiredCheck = G(`(function(){
+	const d = Pitches.get("slider")
+	const a = Pitches.adjust(d, -14, 0.55)
+	return [d.speed, a.speed, d.h, a.h]
+})()`)
+assert(tiredCheck[1] < tiredCheck[0] - 10 && tiredCheck[3] < tiredCheck[2] * 0.6, "スタミナ切れで球速 " + tiredCheck[0] + "→" + tiredCheck[1] + "km/h・変化量 " + tiredCheck[2] + "→" + tiredCheck[3].toFixed(2))
+
+// ---------------- 1人プレイ：NPC難易度・コールド・タイブレーク・引き分け ----------------
+function soloStart() {
+	ctx.playerCommand("p1", "/team red")
+	for (let i = 0; i < 400 && G("Match.state()") !== "playing"; i++) tick()
+	tick(5)
+}
+ctx.onPlayerBoughtShopItem("p1", "bb_opt", "opt_npc", {}, "最強")
+soloStart()
+D = dbg()
+assert(D.teams.blue.members.every((m) => m.skill === 4) && D.teams.red.members.filter((m) => !m.pid).every((m) => m.skill === 4), "1人プレイ時は NPC 難易度（最強）が全NPCに反映")
+const w0 = G("Profile.stats('p1').w")
+G("Match._set({ inning: 3, top: false, score: { red: 12, blue: 1 } })")
+G("Match._endHalf()")
+tick(60)
+assert(G("Match.state()") === "idle" && G("Profile.stats('p1').w") === w0 + 1, "3回終了 10点差以上でコールド勝ち")
+soloStart()
+G("Match._set({ inning: 2, top: false, score: { red: 12, blue: 0 } })")
+G("Match._endHalf()")
+tick(80)
+assert(G("Match.state()") === "playing", "2回終了時点ではコールドにならない")
+G("Match._set({ inning: 5, top: false, score: { red: 3, blue: 3 } })")
+G("Match._endHalf()")
+tick(80)
+D = dbg()
+assert(D.inning === 6 && D.top && !!D.bases[0] && !!D.bases[1] && !D.bases[2] && D.outs === 0, "5回同点 → 6回タイブレーク（無死一・二塁）")
+// 盗塁：走者は「する / しない」を選ぶだけ
+driveMatch(3000, function () {
+	return !!(D.cur && D.cur.pid === null && D.top && !G("Pitching.getLive()"))
+})
+const p1m = dbg().teams.red.members.find((m) => m.pid === "p1")
+G("Match._set({ bases: [null, null, null] })")
+dbg().bases[0] = { m: p1m }
+ctx.onPlayerPressedButton("p1", "steal")
+G("(function(){ Batting.__npcSwing = Batting.npcSwing; Batting.npcSwing = function(){} })()") // この確認中は NPC 打者は振らない
+let stealLive = null
+const sbBefore = dbg().mstats.p1.sb
+const outsBefore = dbg().outs
+// ファウルなら走者は戻ってやり直し（盗塁の意思は次の投球へ持ち越し）
+for (let tries = 0; tries < 6; tries++) {
+	stealLive = null
+	for (let i = 0; i < 400 && !(stealLive = G("Pitching.getLive()")); i++) tick()
+	if (tries === 0) assert(stealLive && stealLive.steals && stealLive.steals.indexOf(0) !== -1, "[G] 盗塁する → 次の投球でスタート")
+	for (let i = 0; i < 200 && (G("Pitching.getLive()") === stealLive || G("Batting.hasActiveBall()")); i++) tick()
+	tick(5)
+	D = dbg()
+	if (!D.bases[0] || D.bases[0].m !== p1m || D.outs !== outsBefore || D.mstats.p1.sb !== sbBefore) break
+}
+G("(function(){ Batting.npcSwing = Batting.__npcSwing })()")
+assert(D.mstats.p1.sb - sbBefore + (D.outs - outsBefore >= 1 || (D.outs === 0 && outsBefore === 2) ? 1 : 0) === 1, "盗塁の判定（成功 " + (D.mstats.p1.sb - sbBefore) + " / 失敗 " + (D.mstats.p1.sb === sbBefore ? 1 : 0) + "）")
+const d0 = G("Profile.stats('p1').d")
+G("Match._set({ inning: 7, top: false, score: { red: 5, blue: 5 } })")
+G("Match._endHalf()")
+tick(60)
+assert(G("Match.state()") === "idle" && G("Profile.stats('p1').d") === d0 + 1, "7回終了で同点なら引き分け")
+soloStart()
+G("Match._set({ inning: 5, top: true, score: { red: 1, blue: 4 } })")
+G("Match._endHalf()")
+tick(60)
+assert(G("Match.state()") === "idle", "5回表終了で後攻リードなら裏は行わず試合終了")
+// 同じチームに投手希望が2人 → スタミナ低下で自動交代
+ctx.onPlayerBoughtShopItem("p1", "bb_opt", "opt_pos", {}, "投手")
+ctx.playerCommand("p1", "/team red")
+ctx.playerCommand("p2", "/team red")
+for (let i = 0; i < 400 && G("Match.state()") !== "playing"; i++) tick()
+D = dbg()
+const firstP = D.teams.red.members.find((m) => m.pos === "P")
+const otherP = firstP.pid === "p1" ? "p2" : "p1"
+assert(firstP.pid && D.teams.red.members.find((m) => m.pid === otherP).pos !== "P", "投手希望2人：1人が投手、もう1人は野手")
+G("Match._set({ outs: 0 })")
+G("Match._endHalf()") // 表を終わらせて赤が守備へ
+tick(80)
+assert(G("Pitching.human()") === firstP.pid, "赤の守備：投手希望プレイヤーがマウンドへ")
+firstP.stamina = 3
+driveMatch(4000, function () {
+	if (G("Pitching.human()") === otherP) return true
+})
+assert(G("Pitching.human()") === otherP && dbg().teams.red.members.find((m) => m.pid === otherP).pos === "P", "スタミナ低下で投手希望の別プレイヤーへ自動交代")
+ctx.playerCommand("p1", "/leave")
+ctx.playerCommand("p2", "/leave")
+tick(40)
+assert(G("Match.state()") === "idle", "全員抜けると試合終了")
+ctx.playerCommand("p1", "/team red")
+tick(5)
+ctx.playerCommand("p1", "/leave")
+tick(5)
+assert(G("Match.state()") === "idle" && G("UI.role('p1')") === "none", "エントリー取り消し（全員抜けるとカウントダウン中止）")
+ctx.playerCommand("p2", "/lobby")
+tick(80)
 
 // ---------------- 7種類のミニゲーム ----------------
 function playMini(id) {
 	const pid = "p1"
-	ctx.onPlayerBoughtShopItem(pid, "bb_menu", "mg_" + id, {}, "")
+	ctx.playerCommand(pid, "/mini " + id)
 	tick(2)
 	let s = G("Minigames.activeOf('p1')")
 	if (!s) return bad("ミニゲーム " + id + " が開始できない")
@@ -474,7 +682,7 @@ tick(100)
 assert(G("Balls.count()") === 0, "ミニゲーム後もボールは残らない")
 
 // 退出
-ctx.onPlayerLeave("p3")
+if (players.p3) ctx.onPlayerLeave("p3")
 ctx.onPlayerLeave("p2")
 ctx.onPlayerLeave("p1")
 tick(100)

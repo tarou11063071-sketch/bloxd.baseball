@@ -162,6 +162,19 @@ const Pitches = (function () {
 		return L(pid, "元:", "Base: ") + nameOf(get(s.base), pid) + " " + s.speed + "km/h " + L(pid, "変化量Lv", "Break Lv") + s.lv + L(pid, " キレ", " Bite ") + s.kire + L(pid, " 重さ", " Weight ") + s.weight + L(pid, " 揺れ", " Wobble ") + s.wobble
 	}
 
+	// 能力・スタミナによる補正（球速 +km/h、変化量の倍率）。元の定義は書き換えない。
+	function adjust(def, speedAdd, breakMult) {
+		if (!speedAdd && (breakMult === undefined || breakMult === 1)) return def
+		const m = breakMult === undefined ? 1 : breakMult
+		const out = Object.assign({}, def)
+		out.speed = Math.round(U.clamp(def.speed + (speedAdd || 0), 55, 170))
+		out.h = def.h * m
+		out.v = def.v > 0 ? def.v * m : def.v * m
+		if (def.wob) out.wob = def.wob * m
+		out.tired = m < 0.95
+		return out
+	}
+
 	// ---------------- 軌道 ----------------
 	// opts: { release:[x,y,z], target:[x,y,z], hand:+1/-1 }
 	function buildTrajectory(def, opts) {
@@ -265,6 +278,7 @@ const Pitches = (function () {
 		customFromPreset: customFromPreset,
 		describeCustom: describeCustom,
 		buildTrajectory: buildTrajectory,
+		adjust: adjust,
 		pointAt: pointAt,
 		progressAt: progressAt,
 		timeForProgress: timeForProgress,

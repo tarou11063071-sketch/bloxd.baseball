@@ -44,18 +44,25 @@ function BB_command(pid, raw) {
 			Game.requestBat(pid)
 			return true
 		case "menu":
+		case "options":
+		case "opt":
 			UI.openMenu(pid)
 			return true
 		case "team":
-			if (a[0] === "red" || a[0] === "赤") Game.joinTeam(pid, "red")
-			else if (a[0] === "blue" || a[0] === "青") Game.joinTeam(pid, "blue")
-			else UI.msg(pid, L(pid, "使い方: /team red または /team blue", "Usage: /team red or /team blue"), "#ff9f9f")
+			if (a[0] === "red" || a[0] === "赤") Match.enterArea(pid, "red")
+			else if (a[0] === "blue" || a[0] === "青") Match.enterArea(pid, "blue")
+			else UI.msg(pid, L(pid, "使い方: /team red または /team blue（ロビーの赤/青エリアに入るのと同じ）", "Usage: /team red or /team blue (same as stepping on the lobby area)"), "#ff9f9f")
+			return true
+		case "steal":
+			Match.setSteal(pid, a[0] !== "off")
 			return true
 		case "stands":
 		case "watch":
 			Game.goStands(pid)
 			return true
 		case "lobby":
+			if (Minigames.activeOf(pid)) Minigames.stop(pid, true)
+			if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, false)
 			Game.leaveRole(pid, false)
 			return true
 		case "lang":
@@ -79,6 +86,7 @@ function BB_command(pid, raw) {
 			return true
 		case "leave":
 			if (Minigames.activeOf(pid)) Minigames.stop(pid, false)
+			else if (Match.memberOf(pid) || Match.isWaiting(pid)) Match.leave(pid, false)
 			else Game.leaveRole(pid, false)
 			return true
 		case "lab":
@@ -173,6 +181,7 @@ function BB_command(pid, raw) {
 			const ids = api.getPlayerIds()
 			for (let i = 0; i < ids.length; i++) {
 				if (Minigames.activeOf(ids[i])) Minigames.stop(ids[i], true)
+				Match.leave(ids[i], true)
 				Game.leaveRole(ids[i], true)
 			}
 			Balls.clearAll("rebuild")
@@ -197,7 +206,7 @@ function BB_command(pid, raw) {
 	return false
 }
 
-// ロビーのパッド（赤/青チーム・観戦席・メニュー・言語・7種ミニゲーム）に乗ると決定
+// ロビーのエリア/パッド（赤/青チームエリア・観戦席・フリー打撃・言語・7種ミニゲーム）に乗ると決定
 const BB_padState = {}
 let BB_padTickN = 0
 function BB_padTick(t) {
@@ -208,7 +217,7 @@ function BB_padTick(t) {
 	for (let i = 0; i < ids.length; i++) {
 		const pid = ids[i]
 		const r = UI.role(pid)
-		if (r !== "none" && r !== "queue") continue
+		if (r !== "none" && r !== "queue" && r !== "team") continue
 		const p = U.call("getPosition", [pid], null)
 		if (!p || Math.abs(p[1] - gt) > 1.2) {
 			delete BB_padState[pid]
@@ -216,7 +225,8 @@ function BB_padTick(t) {
 		}
 		let on = null
 		for (let j = 0; j < pads.length; j++) {
-			if (Math.abs(p[0] - pads[j].x) <= 1.6 && Math.abs(p[2] - pads[j].z) <= 1.6) on = pads[j]
+			const rr = (pads[j].r || 1) + 0.6
+			if (Math.abs(p[0] - pads[j].x) <= rr && Math.abs(p[2] - pads[j].z) <= rr) on = pads[j]
 		}
 		const st = BB_padState[pid]
 		if (!on) {
@@ -233,10 +243,10 @@ function BB_padTick(t) {
 	}
 }
 function BB_padLabel(pid, id) {
-	if (id === "red") return L(pid, "🔴 赤チームで試合参加", "🔴 Join Red team")
-	if (id === "blue") return L(pid, "🔵 青チームで試合参加", "🔵 Join Blue team")
+	if (id === "red") return L(pid, "🔴 赤チームエリア（試合に参加）", "🔴 Red team area (join the match)")
+	if (id === "blue") return L(pid, "🔵 青チームエリア（試合に参加）", "🔵 Blue team area (join the match)")
 	if (id === "stands") return L(pid, "🏟 観戦席へ", "🏟 Go to the stands")
-	if (id === "menu") return L(pid, "📋 メニュー", "📋 Menu")
+	if (id === "bat") return L(pid, "🏏 フリー打撃（CPU投手）", "🏏 Free batting (CPU pitcher)")
 	if (id === "lang") return "🌐 日本語 / English"
 	if (id.indexOf("mg:") === 0) {
 		const gs = Minigames.list()
@@ -271,6 +281,11 @@ tick = function (ms) {
 		U.warn("batting", e)
 	}
 	try {
+		Match.tick(t)
+	} catch (e) {
+		U.warn("match", e)
+	}
+	try {
 		Minigames.tick(t)
 		BB_padTick(t)
 	} catch (e) {
@@ -288,7 +303,7 @@ onPlayerJoin = function (playerId) {
 	try {
 		Field.onPlayerJoin(playerId)
 		Game.onJoin(playerId)
-		UI.msg(playerId, L(playerId, "⚾ Bloxd Baseball へようこそ！ ロビーのパッド or [N]メニューで「試合参加・観戦・7種の練習ミニゲーム」を選べます。[J] English / /help", "⚾ Welcome to Bloxd Baseball! Use the lobby pads or [N] menu: join a match, watch, or play 7 minigames. [J] 日本語 / /help"), "#ffd84a")
+		UI.msg(playerId, L(playerId, "⚾ Bloxd Baseball へようこそ！ ロビーの赤/青の羊毛エリアに入ると試合に参加（自動で開始）。パッドで7種の練習ミニゲーム・観戦・フリー打撃。[B]でポジション・能力・球種  [J] English / /help", "⚾ Welcome to Bloxd Baseball! Step on the red/blue wool area in the lobby to join a match (auto start). Pads: 7 minigames, stands, free batting. [B] position/abilities/pitches  [J] 日本語 / /help"), "#ffd84a")
 	} catch (e) {
 		U.warn("join", e)
 	}
@@ -312,6 +327,7 @@ onPlayerClick = function (playerId, wasAltClick) {
 		if (r === "batter") Batting.swing(playerId, !!wasAltClick)
 		else if (r === "pitcher") Pitching.humanThrow(playerId)
 		else if (r === "mini") Minigames.onClick(playerId, !!wasAltClick)
+		else if (r === "fielder") Match.onFielderClick(playerId)
 	} catch (e) {
 		U.warn("click", e)
 	}
@@ -321,7 +337,9 @@ onPlayerPressedButton = function (playerId, buttonId) {
 	try {
 		const r = UI.role(playerId)
 		if (buttonId === "swing") Batting.swing(playerId, false)
-		else if (buttonId === "bat") Game.requestBat(playerId)
+		else if (buttonId === "steal") Match.setSteal(playerId, true)
+		else if (buttonId === "nosteal") Match.setSteal(playerId, false)
+		else if (buttonId === "options") UI.openMenu(playerId)
 		else if (buttonId === "pitch") Game.requestPitch(playerId)
 		else if (buttonId === "leave") BB_command(playerId, "leave")
 		else if (buttonId === "lab") UI.openLab(playerId)
@@ -366,10 +384,10 @@ onPlayerChat = function (playerId, chatMessage) {
 	}
 }
 
-// 打席・マウンド・ミニゲーム中はブロックを壊せない
+// 打席・マウンド・守備・走者・ミニゲーム中はブロックを壊せない
 onPlayerAttemptChangeBlock = function (playerId) {
 	const r = UI.role(playerId)
-	if (r === "batter" || r === "pitcher" || r === "mini") return "preventChange"
+	if (r === "batter" || r === "pitcher" || r === "mini" || r === "fielder" || r === "runner") return "preventChange"
 }
 
 onEntityDeleted = function (eId) {

@@ -6,7 +6,7 @@
 // =====================================================================
 
 const CFG = {
-	VERSION: "Step1 v1.0.0",
+	VERSION: "Step2 v2.0.0",
 	DEBUG: false,
 
 	// ---------------- 球場 ----------------
@@ -66,6 +66,9 @@ const CFG = {
 			LOBBY_FLOOR: "Smooth Stone",
 			PAD_RED: "Red Concrete",
 			PAD_BLUE: "Blue Concrete",
+			PAD_RED_WOOL: "Red Wool", // 赤チームエリア
+			PAD_BLUE_WOOL: "Blue Wool", // 青チームエリア
+			PAD_BAT: "Orange Wool", // フリー打撃
 			PAD_STANDS: "Yellow Concrete",
 			PAD_PRACTICE: "Lime Concrete",
 			AREA_FLOOR: "Grass Block",
@@ -161,14 +164,14 @@ const CFG = {
 	// ---------------- 守備（簡易判定） ----------------
 	FIELDERS: [
 		// angle: センター方向0°、+ がレフト側。dist: ホームからの距離
-		{ name: "投手", en: "pitcher", angle: 0, dist: 18, infield: true },
-		{ name: "一塁手", en: "1B", angle: -38, dist: 30, infield: true },
-		{ name: "二塁手", en: "2B", angle: -15, dist: 44, infield: true },
-		{ name: "遊撃手", en: "SS", angle: 15, dist: 44, infield: true },
-		{ name: "三塁手", en: "3B", angle: 38, dist: 30, infield: true },
-		{ name: "左翼手", en: "LF", angle: 29, dist: 88, infield: false },
-		{ name: "中堅手", en: "CF", angle: 0, dist: 100, infield: false },
-		{ name: "右翼手", en: "RF", angle: -29, dist: 88, infield: false },
+		{ pos: "P", name: "投手", en: "pitcher", angle: 0, dist: 18, infield: true },
+		{ pos: "1B", name: "一塁手", en: "1B", angle: -38, dist: 30, infield: true },
+		{ pos: "2B", name: "二塁手", en: "2B", angle: -15, dist: 44, infield: true },
+		{ pos: "SS", name: "遊撃手", en: "SS", angle: 15, dist: 44, infield: true },
+		{ pos: "3B", name: "三塁手", en: "3B", angle: 38, dist: 30, infield: true },
+		{ pos: "LF", name: "左翼手", en: "LF", angle: 29, dist: 88, infield: false },
+		{ pos: "CF", name: "中堅手", en: "CF", angle: 0, dist: 100, infield: false },
+		{ pos: "RF", name: "右翼手", en: "RF", angle: -29, dist: 88, infield: false },
 	],
 	FIELDER_SPEED: 7.0, // 野手の走る速さ（m/秒）
 	FIELDER_REACT: 0.5, // 反応時間（秒）
@@ -195,8 +198,10 @@ const CFG = {
 	},
 
 	// ---------------- 操作ボタン ----------------
+	// [B] は「オプション（希望ポジション・守備モード・NPC難易度・言語）/ 能力 / 球種」専用。
+	// 試合参加・ミニゲーム・観戦・フリー打撃はロビーのエリア/パッドから。
 	KEYS: {
-		BAT: "KeyB",
+		OPTIONS: "KeyB",
 		PITCH: "KeyM",
 		LAB: "KeyL",
 		LEAVE: "KeyX",
@@ -205,8 +210,56 @@ const CFG = {
 		PREV: "ArrowLeft",
 		NEXT: "ArrowRight",
 		CPU_MODE: "KeyC",
-		MENU: "KeyN",
 		LANG: "KeyJ",
+		STEAL: "KeyG", // 走者: 盗塁する
+		NO_STEAL: "KeyV", // 走者: 盗塁しない
+	},
+
+	// ---------------- 本格試合（チーム戦） ----------------
+	MATCH: {
+		COUNTDOWN_MS: 15000, // チームエリアに入ってから試合開始まで
+		INNINGS: 5, // 5回固定
+		COLD_FROM: 3, // 3回終了以降
+		COLD_DIFF: 10, // 10点差でコールド
+		LAST_INNING: 7, // 延長タイブレークは最大7回まで（以降は引き分け）
+		MAX_HUMANS: 9, // 1チームの人間の上限（足りない枠はNPC）
+		MIN_LINEUP: 4, // 打順の最低人数（プレイヤー＋補充NPC）
+		PA_GAP_MS: 1300, // 打席終了→次の打者
+		CHANGE_MS: 2600, // 攻守交代の間
+		ON_DECK_WARN: 2, // 打順があと何人で「もうすぐ打順」連絡
+		// 投手スタミナ
+		STAMINA_PER_PITCH: 1.6, // 1球あたりの消費（球速が速いほど少し多い）
+		STAMINA_LOW: 0.4, // この割合を下回ると能力が低下し始める
+		STAMINA_SWAP: 0.25, // 人間の投手候補が他にいれば、この割合以下で自動交代
+		NPC_RELIEF: 0.1, // NPC投手はこの割合以下でリリーフに交代
+		TIRED_SPEED: -14, // スタミナ0での球速低下(km/h)
+		TIRED_BREAK: 0.45, // スタミナ0での変化量 低下率
+		TIRED_SCATTER: 3.0, // スタミナ0での制球ブレ 倍率
+		// 守備
+		FINE_WINDOW_MS: 1100, // 守備モードA: ファインプレーのクリック受付時間
+		FINE_MARGIN_FLY: 7, // あと何mで届かなかった打球をファインプレー対象にするか
+		FINE_MARGIN_GROUND: 4,
+		PICKUP_R: 1.8, // 守備モードB: 打球に触れたら捕球
+		PICKUP_H: 2.7,
+		HOLD_MAX_MS: 3200, // 守備モードB: 人間の捕球を待つ最大時間
+		AUTO_THROW_MS: 1500, // 捕球後この時間クリックが無ければ自動送球
+		THROW_SPEED: 32, // 送球の速さ(m/秒)
+		STEAL_BASE: 0.62, // 盗塁成功率の基本値（走力で上下）
+		// 報酬 [XP, コイン]
+		REWARD: {
+			WIN: [220, 160],
+			DRAW: [140, 100],
+			LOSS: [80, 50],
+			H: [12, 10],
+			HR: [40, 30],
+			RBI: [10, 8],
+			R: [5, 4],
+			K: [10, 8],
+			SB: [15, 12],
+			FINE: [25, 20],
+			OUT: [2, 1], // 投手・野手として取ったアウト
+		},
+		AP: { WIN: 3, DRAW: 2, LOSS: 1 }, // 能力ポイント
 	},
 
 	// ---------------- ロビー・観戦・チーム ----------------

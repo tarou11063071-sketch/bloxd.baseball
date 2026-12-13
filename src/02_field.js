@@ -99,23 +99,39 @@ const Field = (function () {
 		return [m[0], m[1], m[2] + 0.3]
 	}
 	function lobbySpot() {
-		return [hx(), gt(), hz() + CFG.LOBBY.Z]
+		return [hx(), gt(), hz() + CFG.LOBBY.Z + 2]
 	}
-	// ロビーのパッド（ホーム基準の相対座標、3x3）
+	// 塁の位置（0=一塁 1=二塁 2=三塁）
+	function basePos(i) {
+		const D = Math.round(F.BASE_DIST / Math.SQRT2)
+		const b = [
+			[-D, D],
+			[0, 2 * D],
+			[D, D],
+		][i]
+		return [origin[0] + b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
+	}
+	// 攻撃中のベンチ（三塁側=+1 / 一塁側=-1）
+	function bench(side) {
+		return [hx() + (side || 1) * 17, gt(), hz() - 9]
+	}
+	// ロビーのエリア/パッド（ホーム基準の相対座標）。r = 半径（r=1 → 3x3、r=3 → 7x7）
+	//  手前の列: 赤チームエリア(赤い羊毛) ・ 観戦席 ・ フリー打撃 ・ 言語 ・ 青チームエリア(青い羊毛)
+	//  奥の列  : 7種の練習ミニゲーム
 	const PADS = [
-		{ id: "red", dx: -12, dz: -6, block: "PAD_RED" },
-		{ id: "blue", dx: -6, dz: -6, block: "PAD_BLUE" },
-		{ id: "stands", dx: 0, dz: -6, block: "PAD_STANDS" },
-		{ id: "menu", dx: 6, dz: -6, block: "PAD_PRACTICE" },
-		{ id: "lang", dx: 12, dz: -6, block: "BOARD_TEXT" },
+		{ id: "red", dx: -15, dz: -5, r: 3, block: "PAD_RED_WOOL" },
+		{ id: "blue", dx: 15, dz: -5, r: 3, block: "PAD_BLUE_WOOL" },
+		{ id: "stands", dx: -6, dz: -6, r: 1, block: "PAD_STANDS" },
+		{ id: "bat", dx: 0, dz: -6, r: 1, block: "PAD_BAT" },
+		{ id: "lang", dx: 6, dz: -6, r: 1, block: "BOARD_TEXT" },
 	]
 	function pads() {
 		const out = []
 		const mg = typeof Minigames !== "undefined" ? Minigames.list() : []
 		for (let i = 0; i < PADS.length; i++) out.push(PADS[i])
-		for (let j = 0; j < mg.length; j++) out.push({ id: "mg:" + mg[j].id, dx: -18 + j * 6, dz: 5, block: "PAD_PRACTICE" })
+		for (let j = 0; j < mg.length; j++) out.push({ id: "mg:" + mg[j].id, dx: -18 + j * 6, dz: 6, r: 1, block: "PAD_PRACTICE" })
 		return out.map(function (p) {
-			return { id: p.id, block: p.block, x: hx() + p.dx, z: hz() + CFG.LOBBY.Z + p.dz }
+			return { id: p.id, block: p.block, r: p.r, x: hx() + p.dx, z: hz() + CFG.LOBBY.Z + p.dz }
 		})
 	}
 	function bbox() {
@@ -363,7 +379,29 @@ const Field = (function () {
 			for (let i = 0; i < ps.length; i++) {
 				const px = Math.floor(ps[i].x),
 					pz = Math.floor(ps[i].z)
-				rect(px - 1, o[1], pz - 1, px + 1, o[1], pz + 1, B[ps[i].block])
+				const r = ps[i].r
+				rect(px - r, o[1], pz - r, px + r, o[1], pz + r, B[ps[i].block])
+				if (r >= 3) {
+					// チームエリア：白い縁取り＋奥に羊毛の看板（RED / BLUE の文字）
+					const wool = B[ps[i].block]
+					rect(px - r - 1, o[1], pz - r - 1, px + r + 1, o[1], pz - r - 1, B.LINE)
+					rect(px - r - 1, o[1], pz + r + 1, px + r + 1, o[1], pz + r + 1, B.LINE)
+					rect(px - r - 1, o[1], pz - r - 1, px - r - 1, o[1], pz + r + 1, B.LINE)
+					rect(px + r + 1, o[1], pz - r - 1, px + r + 1, o[1], pz + r + 1, B.LINE)
+					const wz = pz - r - 2
+					const word = ps[i].id === "red" ? "RED" : "BLUE"
+					const w = word.length * 4 - 1
+					const hw = Math.max(r + 1, Math.ceil(w / 2) + 1)
+					rect(px - hw, o[1] + 1, wz, px + hw, o[1] + 7, wz, wool)
+					for (let c = 0; c < word.length; c++) {
+						const g = FONT[word[c]]
+						for (let rr = 0; rr < 5; rr++)
+							for (let cc = 0; cc < 3; cc++) {
+								// ロビー中心(+Z側)から -Z を向いて見ると右が +X
+								if (g[rr][cc] === "1") block1(px - Math.floor(w / 2) + (c * 4 + cc), o[1] + 6 - rr, wz + 1, B.LINE)
+							}
+					}
+				}
 			}
 		})
 
@@ -390,6 +428,22 @@ const Field = (function () {
 		A: ["010", "101", "111", "101", "101"],
 		S: ["111", "100", "111", "001", "111"],
 		E: ["111", "100", "110", "100", "111"],
+		R: ["110", "101", "110", "101", "101"],
+		U: ["101", "101", "101", "101", "111"],
+		I: ["111", "010", "010", "010", "111"],
+		N: ["101", "111", "111", "111", "101"],
+		T: ["111", "010", "010", "010", "010"],
+		P: ["110", "101", "110", "100", "100"],
+		0: ["111", "101", "101", "101", "111"],
+		1: ["010", "110", "010", "010", "111"],
+		2: ["111", "001", "111", "100", "111"],
+		3: ["111", "001", "111", "001", "111"],
+		4: ["101", "101", "111", "001", "001"],
+		5: ["111", "100", "111", "001", "111"],
+		6: ["111", "100", "111", "101", "111"],
+		7: ["111", "001", "010", "010", "010"],
+		8: ["111", "101", "111", "101", "111"],
+		9: ["111", "101", "111", "001", "111"],
 		" ": ["000", "000", "000", "000", "000"],
 	}
 	const BOARD_W = 65
@@ -457,6 +511,44 @@ const Field = (function () {
 				U.call("setBlockRect", [[p1[0], p1[1], z], [p2[0], p2[1], z], j < vals[k][0] ? vals[k][1] : B.LAMP_OFF])
 			}
 		}
+	}
+
+	// スコア表示（RED nn / BLU nn / INN n + T/B）。変化した時だけ描き直す
+	let scoreCache = ""
+	function setScoreboard(red, blue, inning, top) {
+		if (!origin || state !== "built") return
+		const sig = red + "," + blue + "," + inning + "," + top
+		if (sig === scoreCache) return
+		const z = boardZ()
+		const p = boardXY(39, 10)
+		if (!U.call("isBlockInLoadedChunk", [p[0], p[1], z], false)) return
+		scoreCache = sig
+		const two = function (n) {
+			n = Math.max(0, Math.min(99, n))
+			return (n < 10 ? " " : "") + n
+		}
+		const rows = [
+			["RED " + two(red), 10],
+			["BLU " + two(blue), 17],
+			["INN " + Math.min(9, inning) + (top ? "T" : "B"), 24],
+		]
+		const ops = []
+		for (let i = 0; i < rows.length; i++) {
+			const a = boardXY(39, rows[i][1]),
+				b = boardXY(61, rows[i][1] + 4)
+			U.call("setBlockRect", [[a[0], a[1], z], [b[0], b[1], z], B.BOARD])
+			const text = rows[i][0]
+			for (let k = 0; k < text.length; k++) {
+				const g = FONT[text[k]] || FONT[" "]
+				for (let r = 0; r < 5; r++)
+					for (let c = 0; c < 3; c++) {
+						if (g[r][c] !== "1") continue
+						const q = boardXY(39 + k * 4 + c, rows[i][1] + r)
+						ops.push([q[0], q[1], z])
+					}
+			}
+		}
+		for (let j = 0; j < ops.length; j++) U.call("setBlock", [ops[j][0], ops[j][1], ops[j][2], B.BOARD_TEXT])
 	}
 
 	// ---------------- メッシュ（ゾーン枠・ホームベース・投手板・CPU投手） ----------------
@@ -690,6 +782,9 @@ const Field = (function () {
 		onDeck: onDeck,
 		standsSpot: standsSpot,
 		pads: pads,
+		basePos: basePos,
+		bench: bench,
+		setScoreboard: setScoreboard,
 		pitcherStand: pitcherStand,
 		lobbySpot: lobbySpot,
 		bbox: bbox,
