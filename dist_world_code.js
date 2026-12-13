@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-13T01:38:54.374Z
+// Built: 2026-12-13T01:42:05.890Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -230,7 +230,7 @@ const CFG = {
 		AUTO_ORIGIN_DELAY_MS: 3000,
 		DB_KEY_ORIGIN: "bb_field_origin_v1", // 生成位置をロビーDBに保存
 		DB_KEY_BUILT: "bb_field_built_v1", // 生成済みフラグ（同じ位置なら再生成しない）
-		DB_KEY_LOBBY: "bb_lobby_built_v2", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
+		DB_KEY_LOBBY: "bb_lobby_built_v3", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
 
 		MOUND_DIST: 18.44, // ホーム→投手板（公認野球規則 18.44m）
 		MOUND_R: 2.7, // マウンド半径（直径5.48m）
@@ -278,6 +278,10 @@ const CFG = {
 			STAND_SEAT: "Light Gray Concrete",
 			STAND_SEAT2: "Blue Concrete",
 			LOBBY_FLOOR: "Smooth Stone",
+			LOBBY_WALL: "Stone Bricks", // 石造りのロビーの外壁・塔
+			LOBBY_PILLAR: "Andesite Bricks", // 柱
+			LOBBY_CAP: "Stone Bricks Slab", // 胸壁
+			LOBBY_LAMP: "Lantern", // 柱の上の明かり
 			PAD_RED: "Red Concrete",
 			PAD_BLUE: "Blue Concrete",
 			PAD_RED_WOOL: "Red Wool", // 赤チームエリア
@@ -937,11 +941,129 @@ const Field = (function () {
 			}
 		})
 
+		// 6c') 石造りのロビー：石レンガの外壁・柱・ランタン・四隅の塔・「LOBBY」看板（屋根なしで上からも見える）
+		steps.push(function () {
+			buildLobbyHall(o)
+		})
+
 		// 6d) 練習ミニゲームの専用エリア
 		steps.push(function () {
 			if (typeof Minigames !== "undefined") Minigames.buildAreas({ rect: rect, block1: block1, origin: o })
 		})
 		return steps
+	}
+
+	// ---------------- 石造りのロビー ----------------
+	function buildLobbyHall(o) {
+		const LB = CFG.LOBBY
+		const ST = B.LOBBY_WALL,
+			PIL = B.LOBBY_PILLAR,
+			CAP = B.LOBBY_CAP,
+			LAMP = B.LOBBY_LAMP
+		const y0 = o[1]
+		const cz = o[2] + LB.Z
+		const xa = o[0] - LB.HALF_W - 1,
+			xb = o[0] + LB.HALF_W + 1
+		const za = cz - LB.HALF_D - 1,
+			zb = cz + LB.HALF_D + 1
+		const H = 4 // 外壁の高さ
+		// 上空を広めに掃除（塔や看板が地形に埋もれないように）
+		rect(xa - 2, y0 + 1, za - 2, xb + 2, y0 + 14, zb + 2, "Air")
+		// 床の縁取り（石レンガ）と外周の基礎
+		rect(xa - 2, y0, za - 2, xb + 2, y0, zb + 2, ST)
+		rect(xa + 1, y0, za + 1, xb - 1, y0, zb - 1, B.LOBBY_FLOOR)
+		// 出入口：前(+Z)は球場への通路、後(-Z)は練習エリアへの通路、左右に1か所ずつ
+		const gaps = {
+			front: [[o[0] + F.BACKSTOP_HALF_W, o[0] + F.BACKSTOP_HALF_W + 4], [o[0] - 2, o[0] + 2]],
+			back: [[o[0] - 8, o[0] + 8]],
+			side: [[cz - 2, cz + 2]],
+		}
+		function inGap(list, v) {
+			for (let i = 0; i < list.length; i++) if (v >= list[i][0] && v <= list[i][1]) return true
+			return false
+		}
+		// 前後の壁
+		for (let x = xa; x <= xb; x++) {
+			if (!inGap(gaps.front, x)) rect(x, y0 + 1, zb, x, y0 + H, zb, ST)
+			if (!inGap(gaps.back, x)) rect(x, y0 + 1, za, x, y0 + H, za, ST)
+		}
+		// 左右の壁
+		for (let z = za; z <= zb; z++) {
+			if (!inGap(gaps.side, z)) {
+				rect(xa, y0 + 1, z, xa, y0 + H, z, ST)
+				rect(xb, y0 + 1, z, xb, y0 + H, z, ST)
+			}
+		}
+		// 壁の上に石レンガのハーフブロック（胸壁）
+		for (let x = xa; x <= xb; x += 2) {
+			if (!inGap(gaps.front, x)) block1(x, y0 + H + 1, zb, CAP)
+			if (!inGap(gaps.back, x)) block1(x, y0 + H + 1, za, CAP)
+		}
+		for (let z = za; z <= zb; z += 2) {
+			if (!inGap(gaps.side, z)) {
+				block1(xa, y0 + H + 1, z, CAP)
+				block1(xb, y0 + H + 1, z, CAP)
+			}
+		}
+		// 柱（安山岩レンガ）＋ランタン：壁沿いに一定間隔、出入口の両脇
+		function pillar(x, z, h) {
+			rect(x, y0 + 1, z, x, y0 + h, z, PIL)
+			block1(x, y0 + h + 1, z, LAMP)
+		}
+		for (let x = xa; x <= xb; x += 6) {
+			if (!inGap(gaps.front, x)) pillar(x, zb, H + 2)
+			if (!inGap(gaps.back, x)) pillar(x, za, H + 2)
+		}
+		for (let z = za; z <= zb; z += 6) {
+			if (!inGap(gaps.side, z)) {
+				pillar(xa, z, H + 2)
+				pillar(xb, z, H + 2)
+			}
+		}
+		const gl = gaps.front.concat(gaps.back)
+		for (let i = 0; i < gl.length; i++) {
+			const zz = i < gaps.front.length ? zb : za
+			pillar(gl[i][0] - 1, zz, H + 3)
+			pillar(gl[i][1] + 1, zz, H + 3)
+		}
+		// 四隅の塔（遠くからでも見える目印）
+		const corners = [
+			[xa, za],
+			[xa, zb],
+			[xb, za],
+			[xb, zb],
+		]
+		for (let i = 0; i < corners.length; i++) {
+			const c = corners[i]
+			rect(c[0] - 1, y0 + 1, c[1] - 1, c[0] + 1, y0 + 10, c[1] + 1, ST)
+			rect(c[0] - 1, y0 + 11, c[1] - 1, c[0] + 1, y0 + 11, c[1] + 1, CAP)
+			block1(c[0], y0 + 11, c[1], PIL)
+			block1(c[0], y0 + 12, c[1], LAMP)
+		}
+		// 正面(+Z、球場側)の「LOBBY」看板：中央の出入口の上にアーチ
+		const word = "LOBBY"
+		const w = word.length * 4 - 1
+		const sx = o[0] - Math.floor(w / 2) - 2,
+			ex = o[0] + Math.floor(w / 2) + 2
+		rect(sx, y0 + H + 1, zb, ex, y0 + H + 8, zb, ST) // 看板の石板
+		rect(sx, y0 + H + 9, zb, ex, y0 + H + 9, zb, CAP)
+		rect(o[0] - 2, y0 + 1, zb, o[0] + 2, y0 + H, zb, "Air") // アーチの下は通れる
+		for (let c = 0; c < word.length; c++) {
+			const g = FONT[word[c]]
+			for (let r = 0; r < 5; r++)
+				for (let k = 0; k < 3; k++) {
+					if (g[r][k] !== "1") continue
+					const y = y0 + H + 7 - r
+					// 外側（球場から -Z を向いて見る → 右が +X）
+					block1(o[0] - Math.floor(w / 2) + c * 4 + k, y, zb + 1, B.LINE)
+					// 内側（ロビーから +Z を向いて見る → 右が -X）
+					block1(o[0] + Math.floor(w / 2) - (c * 4 + k), y, zb - 1, B.LINE)
+				}
+		}
+		// ロビー内の目印：中央に石の噴水台風の台座＋ランタン
+		rect(o[0] - 1, y0 + 1, cz - 1, o[0] + 1, y0 + 1, cz + 1, CAP)
+		block1(o[0], y0 + 2, cz, PIL)
+		block1(o[0], y0 + 3, cz, LAMP)
 	}
 
 	// ---------------- スコアボード ----------------
@@ -955,6 +1077,7 @@ const Field = (function () {
 		S: ["111", "100", "111", "001", "111"],
 		E: ["111", "100", "110", "100", "111"],
 		R: ["110", "101", "110", "101", "101"],
+		Y: ["101", "101", "010", "010", "010"],
 		U: ["101", "101", "101", "101", "111"],
 		I: ["111", "010", "010", "010", "111"],
 		N: ["101", "111", "111", "111", "101"],
