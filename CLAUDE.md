@@ -34,6 +34,7 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 | `src/09_ui.js` | `UI`: HUD(RightInfoText)、役割ごとの customButtons、[B] の専用UI（オプション/能力/ラボ/解放/持ち球/CPU設定。**試合参加・ミニゲームは出さない**） |
 | `src/10_main.js` | コールバック登録・コマンド（`/menu` `/team` `/steal` `/mini` `/lang` `/bat` `/pitch` `/lab` `/clearballs` …）、ロビーのエリア/パッド判定 |
 | `src/11_minigames.js` | `Minigames`: 7種の練習ミニゲーム（専用エリア自動生成・スコア/コンボ/調子・ハイスコア） |
+| `src/13_bats.js` | `Bats`: 打者がバットを持って振る（プレイヤーは Wood Club をスロット0に一時付与＋animateEntity、NPC は Box バットを弧状に回す） |
 | `src/12_match.js` | `Match`: 本格試合。カウントダウン自動開始・9人制(NPC補充/途中参加/切断時NPC引継ぎ)・打順(最低4人)・5回制/コールド/タイブレーク/引き分け・投手スタミナと自動交代・NPC打者・盗塁・守備モードA/B・報酬 |
 
 モジュール間は「呼び出し時に参照」するだけなので順序依存はない（トップレベル初期化で他モジュールの関数を呼ばないこと）。

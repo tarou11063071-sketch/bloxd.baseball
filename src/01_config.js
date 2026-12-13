@@ -17,7 +17,7 @@ const CFG = {
 		AUTO_ORIGIN_DELAY_MS: 3000,
 		DB_KEY_ORIGIN: "bb_field_origin_v1", // 生成位置をロビーDBに保存
 		DB_KEY_BUILT: "bb_field_built_v1", // 生成済みフラグ（同じ位置なら再生成しない）
-		DB_KEY_LOBBY: "bb_lobby_built_v3", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
+		DB_KEY_LOBBY: "bb_lobby_built_v5", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
 
 		MOUND_DIST: 18.44, // ホーム→投手板（公認野球規則 18.44m）
 		MOUND_R: 2.7, // マウンド半径（直径5.48m）
@@ -42,6 +42,10 @@ const CFG = {
 		BLOCKS_PER_TICK: 9000, // 1tick あたりに置くブロック数の目安
 		SCOREBOARD_BACK: 9, // センターフェンスの何ブロック後ろにスコアボード
 		SCOREBOARD_BOTTOM: 8,
+		// ダグアウト（ファウルライン基準：along=ホームからライン沿いの距離, perp=ラインから外側への距離）
+		DUGOUT: { ALONG: [10, 24], PERP: [9, 14] },
+		// ブルペン（両翼のファウルゾーン、ライン沿いに2レーン）
+		BULLPEN: { ALONG: 52, PERP: [3, 15] },
 
 		BLOCKS: {
 			GRASS: "Grass Block",
@@ -69,6 +73,10 @@ const CFG = {
 			LOBBY_PILLAR: "Andesite Bricks", // 柱
 			LOBBY_CAP: "Stone Bricks Slab", // 胸壁
 			LOBBY_LAMP: "Lantern", // 柱の上の明かり
+			DUGOUT_WALL: "Green Concrete",
+			DUGOUT_ROOF: "Gray Concrete",
+			DUGOUT_FLOOR: "Gray Concrete",
+			BENCH: "Maple Slab", // ベンチ（木のハーフブロック）
 			PAD_RED: "Red Concrete",
 			PAD_BLUE: "Blue Concrete",
 			PAD_RED_WOOL: "Red Wool", // 赤チームエリア
@@ -94,6 +102,8 @@ const CFG = {
 
 	// メッシュの位置補正（Bloxd のメッシュ原点が中心でない場合にここで調整）
 	MESH_Y_OFFSET: 0,
+	// バット（13_bats.js）
+	BATS: { ITEM: "Wood Club", SLOT: 0, SWING_MS: 260, LEN: 0.86, WIDTH: 0.07, COLOR: "#b07a3c", EMISSIVE: "#3a2410" },
 
 	// ---------------- ボール ----------------
 	BALL: {

@@ -1,7 +1,7 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-13T01:42:05.890Z
-// Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js
+// Built: 2026-12-13T01:48:27.635Z
+// Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
 
@@ -230,7 +230,7 @@ const CFG = {
 		AUTO_ORIGIN_DELAY_MS: 3000,
 		DB_KEY_ORIGIN: "bb_field_origin_v1", // 生成位置をロビーDBに保存
 		DB_KEY_BUILT: "bb_field_built_v1", // 生成済みフラグ（同じ位置なら再生成しない）
-		DB_KEY_LOBBY: "bb_lobby_built_v3", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
+		DB_KEY_LOBBY: "bb_lobby_built_v5", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
 
 		MOUND_DIST: 18.44, // ホーム→投手板（公認野球規則 18.44m）
 		MOUND_R: 2.7, // マウンド半径（直径5.48m）
@@ -255,6 +255,10 @@ const CFG = {
 		BLOCKS_PER_TICK: 9000, // 1tick あたりに置くブロック数の目安
 		SCOREBOARD_BACK: 9, // センターフェンスの何ブロック後ろにスコアボード
 		SCOREBOARD_BOTTOM: 8,
+		// ダグアウト（ファウルライン基準：along=ホームからライン沿いの距離, perp=ラインから外側への距離）
+		DUGOUT: { ALONG: [10, 24], PERP: [9, 14] },
+		// ブルペン（両翼のファウルゾーン、ライン沿いに2レーン）
+		BULLPEN: { ALONG: 52, PERP: [3, 15] },
 
 		BLOCKS: {
 			GRASS: "Grass Block",
@@ -282,6 +286,10 @@ const CFG = {
 			LOBBY_PILLAR: "Andesite Bricks", // 柱
 			LOBBY_CAP: "Stone Bricks Slab", // 胸壁
 			LOBBY_LAMP: "Lantern", // 柱の上の明かり
+			DUGOUT_WALL: "Green Concrete",
+			DUGOUT_ROOF: "Gray Concrete",
+			DUGOUT_FLOOR: "Gray Concrete",
+			BENCH: "Maple Slab", // ベンチ（木のハーフブロック）
 			PAD_RED: "Red Concrete",
 			PAD_BLUE: "Blue Concrete",
 			PAD_RED_WOOL: "Red Wool", // 赤チームエリア
@@ -307,6 +315,8 @@ const CFG = {
 
 	// メッシュの位置補正（Bloxd のメッシュ原点が中心でない場合にここで調整）
 	MESH_Y_OFFSET: 0,
+	// バット（13_bats.js）
+	BATS: { ITEM: "Wood Club", SLOT: 0, SWING_MS: 260, LEN: 0.86, WIDTH: 0.07, COLOR: "#b07a3c", EMISSIVE: "#3a2410" },
 
 	// ---------------- ボール ----------------
 	BALL: {
@@ -631,9 +641,16 @@ const Field = (function () {
 		][i]
 		return [origin[0] + b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
 	}
-	// 攻撃中のベンチ（三塁側=+1 / 一塁側=-1）
+	// ファウルライン基準の座標（along=ホームからライン沿い, perp=ラインから外側）→ ホーム相対 dx,dz
+	function lineXZ(side, along, perp) {
+		const s = side || 1
+		return [s * (along + perp) * Math.SQRT1_2, (along - perp) * Math.SQRT1_2]
+	}
+	// 攻撃中のベンチ＝ダグアウトの中（三塁側=+1 / 一塁側=-1）。床は1段掘り下げてある
 	function bench(side) {
-		return [hx() + (side || 1) * 17, gt(), hz() - 9]
+		const D = CFG.FIELD.DUGOUT
+		const p = lineXZ(side, (D.ALONG[0] + D.ALONG[1]) / 2, D.PERP[0] + 2.5)
+		return [origin[0] + Math.round(p[0]) + 0.5, gt() - 1, origin[2] + Math.round(p[1]) + 0.5]
 	}
 	// ロビーのエリア/パッド（ホーム基準の相対座標）。r = 半径（r=1 → 3x3、r=3 → 7x7）
 	//  手前の列: 赤チームエリア(赤い羊毛) ・ 観戦席 ・ フリー打撃 ・ 言語 ・ 青チームエリア(青い羊毛)
@@ -887,6 +904,7 @@ const Field = (function () {
 
 		const ls = lobbySteps()
 		for (let i = 0; i < ls.length; i++) steps.push(ls[i])
+		// ※ ダグアウト・ブルペンも lobbySteps に含む（既存ワールドでも自動で追加される）
 
 		// 7) スコアボード枠（センター後方）
 		steps.push(function () {
@@ -901,6 +919,18 @@ const Field = (function () {
 	function lobbySteps() {
 		const o = origin
 		const steps = []
+		// 6b') 球場のダグアウト（一塁側・三塁側）とブルペン（両翼のファウルゾーン）
+		for (let sd = -1; sd <= 1; sd += 2) {
+			steps.push(
+				(function (side) {
+					return function () {
+						buildDugout(o, side)
+						buildBullpen(o, side)
+					}
+				})(sd),
+			)
+		}
+
 		// 6c) ロビー（バックネット裏）
 		steps.push(function () {
 			const LB = CFG.LOBBY
@@ -951,6 +981,103 @@ const Field = (function () {
 			if (typeof Minigames !== "undefined") Minigames.buildAreas({ rect: rect, block1: block1, origin: o })
 		})
 		return steps
+	}
+
+	// ---------------- ダグアウト・ブルペン ----------------
+	// ライン基準の領域を走査して fn(x, z, along, perp) を呼ぶ（ワールド座標）
+	function eachLine(o, side, a0, a1, p0, p1, fn) {
+		const seen = {}
+		for (let a = a0; a <= a1; a += 0.5) {
+			for (let q = p0; q <= p1; q += 0.5) {
+				const d = lineXZ(side, a, q)
+				const x = o[0] + Math.round(d[0]),
+					z = o[2] + Math.round(d[1])
+				const k = x + "," + z
+				if (seen[k]) continue
+				seen[k] = true
+				fn(x, z, a, q)
+			}
+		}
+	}
+	function lamp(x, y0, z, h) {
+		rect(x, y0 + 1, z, x, y0 + h, z, B.LOBBY_PILLAR)
+		block1(x, y0 + h + 1, z, B.LOBBY_LAMP)
+	}
+	// ダグアウト：1段掘り下げた床・背面と側面の壁・屋根・ベンチ・前面の手すり(ネット)・階段
+	function buildDugout(o, side) {
+		const D = F.DUGOUT
+		const a0 = D.ALONG[0],
+			a1 = D.ALONG[1],
+			p0 = D.PERP[0],
+			p1 = D.PERP[1]
+		const y = o[1]
+		eachLine(o, side, a0, a1, p0, p1, function (x, z, a, q) {
+			const edgeA = a <= a0 + 0.4 || a >= a1 - 0.4
+			const back = q >= p1 - 0.4
+			const front = q <= p0 + 0.4
+			rect(x, y + 1, z, x, y + 4, z, "Air")
+			if (back || (edgeA && !front)) {
+				// 壁（緑のコンクリート）＋ 屋根
+				rect(x, y - 1, z, x, y + 3, z, B.DUGOUT_WALL)
+				block1(x, y + 4, z, B.DUGOUT_ROOF)
+				return
+			}
+			if (front) {
+				// 前面：地面の高さのまま、手すり代わりのネット
+				block1(x, y, z, B.DUGOUT_WALL)
+				block1(x, y + 1, z, B.BACKSTOP)
+				return
+			}
+			// 中：床を1段下げる
+			block1(x, y - 1, z, B.DUGOUT_FLOOR)
+			block1(x, y, z, "Air")
+			block1(x, y + 4, z, B.DUGOUT_ROOF)
+			if (q >= p1 - 1.4) block1(x, y, z, B.BENCH) // 背面沿いのベンチ（木のハーフブロック）
+		})
+		// 出入口の階段（ホーム寄りの端、前面に穴を開ける）
+		eachLine(o, side, a0 + 1, a0 + 2.5, p0, p0 + 0.4, function (x, z) {
+			block1(x, o[1], z, "Air")
+			block1(x, o[1] + 1, z, "Air")
+			block1(x, o[1] - 1, z, B.DUGOUT_FLOOR)
+		})
+		// 屋根の上の照明
+		const l1 = lineXZ(side, a0 + 1, p1),
+			l2 = lineXZ(side, a1 - 1, p1)
+		block1(o[0] + Math.round(l1[0]), y + 5, o[2] + Math.round(l1[1]), B.LOBBY_LAMP)
+		block1(o[0] + Math.round(l2[0]), y + 5, o[2] + Math.round(l2[1]), B.LOBBY_LAMP)
+	}
+	// ブルペン：ライン沿いに2レーン（土・盛ったマウンド・投手板・ホームベース）、後ろにネット、控えのベンチ
+	function buildBullpen(o, side) {
+		const P = F.BULLPEN
+		const a0 = P.ALONG
+		const a1 = a0 + 18.44 + 4
+		const y = o[1]
+		const lanes = [P.PERP[0] + 2.5, P.PERP[0] + 6.5]
+		// 土のエリア
+		eachLine(o, side, a0 - 3, a1 + 1, P.PERP[0], P.PERP[1], function (x, z, a, q) {
+			rect(x, y + 1, z, x, y + 3, z, "Air")
+			block1(x, y, z, Math.abs(q - lanes[0]) <= 1.2 || Math.abs(q - lanes[1]) <= 1.2 ? B.DIRT : B.GRASS)
+		})
+		for (let i = 0; i < lanes.length; i++) {
+			const q = lanes[i]
+			// マウンド（半ブロック盛り）
+			eachLine(o, side, a0 - 1.6, a0 + 1.6, q - 1.6, q + 1.6, function (x, z, a, qq) {
+				if ((a - a0) * (a - a0) + (qq - q) * (qq - q) <= 2.9) block1(x, y + 1, z, B.MOUND)
+			})
+			// ホームベース
+			const hp = lineXZ(side, a0 + 18.44, q)
+			block1(o[0] + Math.round(hp[0]), y + 1, o[2] + Math.round(hp[1]), "White Concrete Slab")
+		}
+		// 捕手の後ろのネット
+		eachLine(o, side, a1, a1 + 0.4, P.PERP[0], P.PERP[1], function (x, z) {
+			rect(x, y + 1, z, x, y + 4, z, B.BACKSTOP)
+		})
+		// 控え投手のベンチ（外側）＋照明
+		eachLine(o, side, a0 + 3, a0 + 14, P.PERP[1] - 0.4, P.PERP[1], function (x, z) {
+			block1(x, y + 1, z, B.BENCH)
+		})
+		const lp = [lineXZ(side, a0 - 3, P.PERP[1]), lineXZ(side, a1 + 1, P.PERP[1])]
+		for (let i = 0; i < lp.length; i++) lamp(o[0] + Math.round(lp[i][0]), y, o[2] + Math.round(lp[i][1]), 5)
 	}
 
 	// ---------------- 石造りのロビー ----------------
@@ -2462,10 +2589,12 @@ const Batting = (function () {
 		setupView(pid)
 		createCursor()
 		updateCursor()
+		Bats.givePlayer(pid, 1)
 	}
 	function exit(pid) {
 		if (batter !== pid) return
 		batter = null
+		Bats.takePlayer(pid)
 		deleteCursor()
 		camFor = pid
 		resetCamera(pid)
@@ -2487,6 +2616,7 @@ const Batting = (function () {
 		const t = U.now()
 		if (t - lastSwingAt < 350) return
 		lastSwingAt = t
+		Bats.swingPlayer(pid, 1)
 		const S = CFG.SOUNDS.SWING
 		U.call("playSound", [pid, S[0], S[1], power ? S[2] * 0.85 : S[2]])
 		const live = Pitching.getLive()
@@ -2521,6 +2651,7 @@ const Batting = (function () {
 		const live = Pitching.getLive()
 		if (!live || live.swung || live.resolved || live.batterId !== null) return
 		live.swung = true
+		Bats.swingNpc("match")
 		if (h) launch(Pitching.takeLive(), h)
 	}
 
@@ -4628,6 +4759,7 @@ tick = function (ms) {
 	}
 	try {
 		Match.tick(t)
+		Bats.tick(t)
 	} catch (e) {
 		U.warn("match", e)
 	}
@@ -4838,10 +4970,37 @@ const Minigames = (function () {
 			h.rect(o[0] + x - 1, o[1], o[2] + LANE_PLATE_Z - 2, o[0] + x + 1, o[1], o[2] + LANE_PLATE_Z + 21, B.DIRT)
 			for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (dx * dx + dz * dz <= 5) h.block1(o[0] + x + dx, o[1] + 1, o[2] + Math.floor(LANE_PLATE_Z + 18.94) + dz, B.MOUND)
 			h.rect(o[0] + x - 4, o[1] + 1, o[2] + LANE_PLATE_Z - 5, o[0] + x + 4, o[1] + 5, o[2] + LANE_PLATE_Z - 5, B.BACKSTOP)
+			// 本格的なブルペン：左右のネット、ホームベース、投手板、ベンチ、照明
+			h.rect(o[0] + x - 6, o[1] + 1, o[2] + LANE_PLATE_Z - 5, o[0] + x - 6, o[1] + 3, o[2] + LANE_PLATE_Z + 22, "Net")
+			h.rect(o[0] + x + 6, o[1] + 1, o[2] + LANE_PLATE_Z - 5, o[0] + x + 6, o[1] + 3, o[2] + LANE_PLATE_Z + 22, "Net")
+			h.block1(o[0] + x, o[1] + 1, o[2] + Math.floor(LANE_PLATE_Z), "White Concrete Slab")
+			h.block1(o[0] + x, o[1] + 2, o[2] + Math.floor(LANE_PLATE_Z + 18.44), "White Concrete Slab")
+			h.rect(o[0] + x - 5, o[1] + 1, o[2] + LANE_PLATE_Z + 2, o[0] + x - 5, o[1] + 1, o[2] + LANE_PLATE_Z + 8, B.BENCH)
+			for (let k = 0; k < 2; k++) {
+				const lx = o[0] + x + (k ? 5 : -5), lz = o[2] + LANE_PLATE_Z + 22
+				h.rect(lx, o[1] + 1, lz, lx, o[1] + 6, lz, B.LOBBY_PILLAR)
+				h.block1(lx, o[1] + 7, lz, B.LOBBY_LAMP)
+			}
 		}
+		// レーン → 通路 の石畳
+		area(-97, LANE_PLATE_Z + 25, -63, RZ - 5, B.LOBBY_FLOOR)
 		// ノック用グラウンド
 		area(KNOCK_C[0] - 23, KNOCK_C[1] - 23, KNOCK_C[0] + 23, KNOCK_C[1] + 23, B.AREA_FLOOR)
 		h.rect(o[0] + KNOCK_C[0] - 1, o[1] + 1, o[2] + KNOCK_C[1] + 22, o[0] + KNOCK_C[0] + 1, o[1] + 3, o[2] + KNOCK_C[1] + 22, B.PAD_RED) // 送球目標
+		// ノック場：外周ネット（通路側に出入口）＋四隅の照明＋ベンチ
+		for (let k = -23; k <= 23; k++) {
+			if (Math.abs(k) > 3) h.rect(o[0] + KNOCK_C[0] + k, o[1] + 1, o[2] + KNOCK_C[1] + 23, o[0] + KNOCK_C[0] + k, o[1] + 3, o[2] + KNOCK_C[1] + 23, "Net")
+			h.rect(o[0] + KNOCK_C[0] + k, o[1] + 1, o[2] + KNOCK_C[1] - 23, o[0] + KNOCK_C[0] + k, o[1] + 3, o[2] + KNOCK_C[1] - 23, "Net")
+			h.rect(o[0] + KNOCK_C[0] - 23, o[1] + 1, o[2] + KNOCK_C[1] + k, o[0] + KNOCK_C[0] - 23, o[1] + 3, o[2] + KNOCK_C[1] + k, "Net")
+			h.rect(o[0] + KNOCK_C[0] + 23, o[1] + 1, o[2] + KNOCK_C[1] + k, o[0] + KNOCK_C[0] + 23, o[1] + 3, o[2] + KNOCK_C[1] + k, "Net")
+		}
+		for (let cx = -1; cx <= 1; cx += 2)
+			for (let cz = -1; cz <= 1; cz += 2) {
+				const lx = o[0] + KNOCK_C[0] + cx * 22, lz = o[2] + KNOCK_C[1] + cz * 22
+				h.rect(lx, o[1] + 1, lz, lx, o[1] + 7, lz, B.LOBBY_PILLAR)
+				h.block1(lx, o[1] + 8, lz, B.LOBBY_LAMP)
+			}
+		h.rect(o[0] + KNOCK_C[0] + 8, o[1] + 1, o[2] + KNOCK_C[1] + 21, o[0] + KNOCK_C[0] + 16, o[1] + 1, o[2] + KNOCK_C[1] + 21, B.BENCH)
 		// 盗塁用ダイヤモンド（一塁→二塁→三塁）
 		area(5, RZ - 54, 44, RZ - 18, B.AREA_FLOOR)
 		h.rect(o[0] + 37, o[1], o[2] + RZ - 50, o[0] + 39, o[1], o[2] + RZ - 22, B.DIRT)
@@ -4849,6 +5008,13 @@ const Minigames = (function () {
 		const bs = [STEAL.b1, STEAL.b2, STEAL.b3]
 		for (let i = 0; i < bs.length; i++) h.block1(o[0] + Math.floor(bs[i][0]), o[1] + 1, o[2] + Math.floor(bs[i][1]), "White Concrete Slab")
 		for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (dx * dx + dz * dz <= 5) h.block1(o[0] + Math.floor(STEAL.p[0]) + dx, o[1], o[2] + Math.floor(STEAL.p[1]) + dz, B.DIRT)
+		// 盗塁場：照明とベンチ
+		const sl = [[6, RZ - 53], [43, RZ - 53], [6, RZ - 19], [43, RZ - 19]]
+		for (let i = 0; i < sl.length; i++) {
+			h.rect(o[0] + sl[i][0], o[1] + 1, o[2] + sl[i][1], o[0] + sl[i][0], o[1] + 6, o[2] + sl[i][1], B.LOBBY_PILLAR)
+			h.block1(o[0] + sl[i][0], o[1] + 7, o[2] + sl[i][1], B.LOBBY_LAMP)
+		}
+		h.rect(o[0] + 7, o[1] + 1, o[2] + RZ - 30, o[0] + 7, o[1] + 1, o[2] + RZ - 40, B.BENCH)
 	}
 
 	// ---------------- 共通：開始・終了・報酬 ----------------
@@ -4896,6 +5062,7 @@ const Minigames = (function () {
 		if (!sess) return
 		delete sessions[pid]
 		if (areaUser[sess.g.id] === pid) delete areaUser[sess.g.id]
+		Bats.detach("pp" + pid)
 		for (let i = sess.meshes.length - 1; i >= 0; i--) U.call("deleteEntity", [sess.meshes[i]])
 		sess.meshes = []
 		for (let j = 0; j < sess.balls.length; j++) if (Balls.get(sess.balls[j].id)) Balls.destroy(sess.balls[j], "minigame")
@@ -5192,6 +5359,7 @@ const Minigames = (function () {
 			sess.meshes.push(id)
 			U.call("setPosition", [id, g.x + 0.95, g.gt, g.plateZ])
 			U.call("setEntityRotation", [id, 0, -Math.PI / 2, 0])
+			Bats.attachNpc("pp" + sess.pid, id, [g.x + 0.95, g.gt, g.plateZ], 1)
 		}
 	}
 	CLICK.pitchprac = function (sess) {
@@ -5207,6 +5375,7 @@ const Minigames = (function () {
 			const stuff = U.clamp((traj.kmh - 120) / 40 + (Math.abs(def.h) + Math.abs(def.v)) * 0.4 + (def.s || 0) * 0.4, 0, 1.5)
 			const chase = Math.max(0.05, 0.35 - (Math.max(Math.abs(nx), Math.abs(ny)) - 1) * 0.5 + (def.v < -0.6 ? 0.15 : 0))
 			const swing = Math.random() < (inZone ? 0.78 : chase)
+			if (swing) Bats.swingNpc("pp" + pid)
 			let msgJa = "",
 				msgEn = ""
 			if (!swing) {
@@ -6057,8 +6226,10 @@ const Match = (function () {
 		hideNpcBatter()
 		if (!cur || cur.pid !== null) return
 		batterMesh = mkPerson(Field.batterStand(1), cur.nja)
+		if (batterMesh !== null) Bats.attachNpc("match", batterMesh, Field.batterStand(1), 1)
 	}
 	function hideNpcBatter() {
+		Bats.detach("match")
 		delMesh(batterMesh)
 		batterMesh = null
 	}
@@ -7118,5 +7289,157 @@ const Match = (function () {
 		},
 		POS: POS,
 		posName: posName,
+	}
+})()
+
+// ===== src/13_bats.js =====
+// =====================================================================
+// 13_bats.js — バットを持って実際に振る
+//  - プレイヤー打者: 打席に入るとホットバーに木のバット（"Wood Club"）を持たせ、
+//    クリックで体と腕をひねるスイングアニメーション（animateEntity）。打席を出ると元のアイテムに戻す
+//  - NPC打者（試合のNPC・実践投球練習のCPU打者）: Person メッシュの手元にバット（Box メッシュ）を持たせ、
+//    スイング時はバットが弧を描いて回る＋腕のアニメーション
+// =====================================================================
+
+const Bats = (function () {
+	const C = CFG.BATS
+	const npcs = {} // key -> { bat, person, hand:[x,y,z], side, swingAt, until }
+	const saved = {} // pid -> 打席に入る前のスロットのアイテム
+
+	// ---------------- 腕・体のアニメーション ----------------
+	// side: +1 右打ち / -1 左打ち
+	function stanceAnim(side) {
+		return {
+			animationDurationMs: 300,
+			loop: "hold-on-last-frame",
+			nodeAnimations: {
+				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [-2.3, 0, 0.35 * side] }] },
+				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [-2.1, 0, 0.55 * side] }] },
+				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [0, 0.5 * side, 0] }] },
+			},
+		}
+	}
+	function swingAnim(side) {
+		const s = side
+		return {
+			animationDurationMs: C.SWING_MS + 250,
+			loop: false,
+			nodeAnimations: {
+				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 0.6 * s, 0] }, { timeFraction: 0.45, rotation: [0, -0.3 * s, 0] }, { timeFraction: 0.75, rotation: [0, -1.1 * s, 0] }, { timeFraction: 1, rotation: [0, -0.9 * s, 0] }] },
+				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [-2.3, 0, 0.35 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0, -0.6 * s] }, { timeFraction: 0.75, rotation: [-1.9, 0, -1.3 * s] }, { timeFraction: 1, rotation: [-2.2, 0, -1.1 * s] }] },
+				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [-2.1, 0, 0.55 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0, -0.4 * s] }, { timeFraction: 0.75, rotation: [-1.8, 0, -1.2 * s] }, { timeFraction: 1, rotation: [-2.0, 0, -1.0 * s] }] },
+			},
+		}
+	}
+	function animate(eId, anim) {
+		U.call("animateEntity", [eId, anim, 0, 1])
+	}
+
+	// ---------------- プレイヤー ----------------
+	function givePlayer(pid, side) {
+		if (!(pid in saved)) saved[pid] = U.call("getItemSlot", [pid, C.SLOT], null)
+		U.call("setItemSlot", [pid, C.SLOT, C.ITEM, null, {}, true])
+		U.call("setSelectedInventorySlotI", [pid, C.SLOT])
+		animate(pid, stanceAnim(side || 1))
+	}
+	function takePlayer(pid) {
+		if (!(pid in saved)) return
+		const it = saved[pid]
+		delete saved[pid]
+		if (it && it.name) U.call("setItemSlot", [pid, C.SLOT, it.name, it.amount === undefined ? null : it.amount, it.attributes || {}, true])
+		else U.call("setItemSlot", [pid, C.SLOT, "Air", null, {}, true])
+		animate(pid, null)
+	}
+	function swingPlayer(pid, side) {
+		animate(pid, swingAnim(side || 1))
+		U.after(C.SWING_MS + 450, function () {
+			if (pid in saved) animate(pid, stanceAnim(side || 1))
+		})
+	}
+
+	// ---------------- NPC（Person メッシュ＋バットの Box メッシュ） ----------------
+	// stand: 打者の足元（ホームベース横）、side: +1 = 右打者（+X側に立ってホーム(-X方向)を向く）
+	function attachNpc(key, personId, stand, side) {
+		detach(key)
+		const s = side || 1
+		const hand = [stand[0] - 0.18 * s, stand[1] + 1.05, stand[2] - 0.12]
+		const bat = U.call(
+			"attemptCreateMeshEntity",
+			["Box", { width: C.WIDTH, height: C.WIDTH, depth: C.LEN, diffuseColor: C.COLOR, emissiveColor: C.EMISSIVE, meshOffset: [0, 0, 0], hideDist: 90 }, ""],
+			null,
+		)
+		const n = { bat: bat === undefined ? null : bat, person: personId, hand: hand, side: s, swingAt: 0, until: 0 }
+		npcs[key] = n
+		if (personId !== null && personId !== undefined) animate(personId, stanceAnim(s))
+		pose(n, 0)
+	}
+	function detach(key) {
+		const n = npcs[key]
+		if (!n) return
+		delete npcs[key]
+		if (n.bat !== null) U.call("deleteEntity", [n.bat])
+	}
+	// 構え(f=0) → 振り出し → ミート(f≈0.55, バットが前を向く) → フォロースルー(f=1)
+	function batDir(f, side) {
+		// yaw: π(捕手側) → 3π/2(ホームベース側) → 2π(投手側) → 5π/2(三塁側)
+		const yaw = Math.PI + 0.25 + f * (1.5 * Math.PI)
+		let tilt
+		if (f <= 0) tilt = 0.95
+		else if (f < 0.55) tilt = 0.95 - (f / 0.55) * 0.9
+		else tilt = 0.05 + ((f - 0.55) / 0.45) * 0.75
+		const ct = Math.cos(tilt)
+		return [side * ct * Math.sin(yaw), Math.sin(tilt), ct * Math.cos(yaw)]
+	}
+	function pose(n, f) {
+		if (n.bat === null) return
+		const d = batDir(f, n.side)
+		const h = C.LEN / 2 + 0.05
+		const c = [n.hand[0] + d[0] * h, n.hand[1] + d[1] * h + CFG.MESH_Y_OFFSET, n.hand[2] + d[2] * h]
+		U.call("setPosition", [n.bat, c[0], c[1], c[2]])
+		U.call("setEntityRotation", [n.bat, -Math.asin(U.clamp(d[1], -1, 1)), Math.atan2(d[0], d[2]), 0])
+	}
+	function swingNpc(key) {
+		const n = npcs[key]
+		if (!n) return
+		const t = U.now()
+		n.swingAt = t
+		n.until = t + C.SWING_MS
+		if (n.person !== null && n.person !== undefined) {
+			animate(n.person, swingAnim(n.side))
+			U.after(C.SWING_MS + 600, function () {
+				if (npcs[key] === n) animate(n.person, stanceAnim(n.side))
+			})
+		}
+	}
+
+	function tick(t) {
+		for (const k in npcs) {
+			const n = npcs[k]
+			if (!n.swingAt) continue
+			const f = (t - n.swingAt) / C.SWING_MS
+			if (f >= 1) {
+				pose(n, 1)
+				// フォロースルーで少し止めてから構えに戻る
+				if (t - n.swingAt >= C.SWING_MS + 600) {
+					n.swingAt = 0
+					pose(n, 0)
+				}
+			} else pose(n, U.clamp(f, 0, 1))
+		}
+	}
+
+	return {
+		givePlayer: givePlayer,
+		takePlayer: takePlayer,
+		swingPlayer: swingPlayer,
+		attachNpc: attachNpc,
+		detach: detach,
+		swingNpc: swingNpc,
+		tick: tick,
+		knownMeshIds: function () {
+			const out = []
+			for (const k in npcs) if (npcs[k].bat !== null) out.push(npcs[k].bat)
+			return out
+		},
 	}
 })()

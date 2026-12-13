@@ -145,10 +145,12 @@ const Batting = (function () {
 		setupView(pid)
 		createCursor()
 		updateCursor()
+		Bats.givePlayer(pid, 1)
 	}
 	function exit(pid) {
 		if (batter !== pid) return
 		batter = null
+		Bats.takePlayer(pid)
 		deleteCursor()
 		camFor = pid
 		resetCamera(pid)
@@ -170,6 +172,7 @@ const Batting = (function () {
 		const t = U.now()
 		if (t - lastSwingAt < 350) return
 		lastSwingAt = t
+		Bats.swingPlayer(pid, 1)
 		const S = CFG.SOUNDS.SWING
 		U.call("playSound", [pid, S[0], S[1], power ? S[2] * 0.85 : S[2]])
 		const live = Pitching.getLive()
@@ -204,6 +207,7 @@ const Batting = (function () {
 		const live = Pitching.getLive()
 		if (!live || live.swung || live.resolved || live.batterId !== null) return
 		live.swung = true
+		Bats.swingNpc("match")
 		if (h) launch(Pitching.takeLive(), h)
 	}
 

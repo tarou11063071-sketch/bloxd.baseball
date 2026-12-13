@@ -449,8 +449,10 @@ const Match = (function () {
 		hideNpcBatter()
 		if (!cur || cur.pid !== null) return
 		batterMesh = mkPerson(Field.batterStand(1), cur.nja)
+		if (batterMesh !== null) Bats.attachNpc("match", batterMesh, Field.batterStand(1), 1)
 	}
 	function hideNpcBatter() {
+		Bats.detach("match")
 		delMesh(batterMesh)
 		batterMesh = null
 	}

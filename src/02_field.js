@@ -111,9 +111,16 @@ const Field = (function () {
 		][i]
 		return [origin[0] + b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
 	}
-	// 攻撃中のベンチ（三塁側=+1 / 一塁側=-1）
+	// ファウルライン基準の座標（along=ホームからライン沿い, perp=ラインから外側）→ ホーム相対 dx,dz
+	function lineXZ(side, along, perp) {
+		const s = side || 1
+		return [s * (along + perp) * Math.SQRT1_2, (along - perp) * Math.SQRT1_2]
+	}
+	// 攻撃中のベンチ＝ダグアウトの中（三塁側=+1 / 一塁側=-1）。床は1段掘り下げてある
 	function bench(side) {
-		return [hx() + (side || 1) * 17, gt(), hz() - 9]
+		const D = CFG.FIELD.DUGOUT
+		const p = lineXZ(side, (D.ALONG[0] + D.ALONG[1]) / 2, D.PERP[0] + 2.5)
+		return [origin[0] + Math.round(p[0]) + 0.5, gt() - 1, origin[2] + Math.round(p[1]) + 0.5]
 	}
 	// ロビーのエリア/パッド（ホーム基準の相対座標）。r = 半径（r=1 → 3x3、r=3 → 7x7）
 	//  手前の列: 赤チームエリア(赤い羊毛) ・ 観戦席 ・ フリー打撃 ・ 言語 ・ 青チームエリア(青い羊毛)
@@ -367,6 +374,7 @@ const Field = (function () {
 
 		const ls = lobbySteps()
 		for (let i = 0; i < ls.length; i++) steps.push(ls[i])
+		// ※ ダグアウト・ブルペンも lobbySteps に含む（既存ワールドでも自動で追加される）
 
 		// 7) スコアボード枠（センター後方）
 		steps.push(function () {
@@ -381,6 +389,18 @@ const Field = (function () {
 	function lobbySteps() {
 		const o = origin
 		const steps = []
+		// 6b') 球場のダグアウト（一塁側・三塁側）とブルペン（両翼のファウルゾーン）
+		for (let sd = -1; sd <= 1; sd += 2) {
+			steps.push(
+				(function (side) {
+					return function () {
+						buildDugout(o, side)
+						buildBullpen(o, side)
+					}
+				})(sd),
+			)
+		}
+
 		// 6c) ロビー（バックネット裏）
 		steps.push(function () {
 			const LB = CFG.LOBBY
@@ -431,6 +451,103 @@ const Field = (function () {
 			if (typeof Minigames !== "undefined") Minigames.buildAreas({ rect: rect, block1: block1, origin: o })
 		})
 		return steps
+	}
+
+	// ---------------- ダグアウト・ブルペン ----------------
+	// ライン基準の領域を走査して fn(x, z, along, perp) を呼ぶ（ワールド座標）
+	function eachLine(o, side, a0, a1, p0, p1, fn) {
+		const seen = {}
+		for (let a = a0; a <= a1; a += 0.5) {
+			for (let q = p0; q <= p1; q += 0.5) {
+				const d = lineXZ(side, a, q)
+				const x = o[0] + Math.round(d[0]),
+					z = o[2] + Math.round(d[1])
+				const k = x + "," + z
+				if (seen[k]) continue
+				seen[k] = true
+				fn(x, z, a, q)
+			}
+		}
+	}
+	function lamp(x, y0, z, h) {
+		rect(x, y0 + 1, z, x, y0 + h, z, B.LOBBY_PILLAR)
+		block1(x, y0 + h + 1, z, B.LOBBY_LAMP)
+	}
+	// ダグアウト：1段掘り下げた床・背面と側面の壁・屋根・ベンチ・前面の手すり(ネット)・階段
+	function buildDugout(o, side) {
+		const D = F.DUGOUT
+		const a0 = D.ALONG[0],
+			a1 = D.ALONG[1],
+			p0 = D.PERP[0],
+			p1 = D.PERP[1]
+		const y = o[1]
+		eachLine(o, side, a0, a1, p0, p1, function (x, z, a, q) {
+			const edgeA = a <= a0 + 0.4 || a >= a1 - 0.4
+			const back = q >= p1 - 0.4
+			const front = q <= p0 + 0.4
+			rect(x, y + 1, z, x, y + 4, z, "Air")
+			if (back || (edgeA && !front)) {
+				// 壁（緑のコンクリート）＋ 屋根
+				rect(x, y - 1, z, x, y + 3, z, B.DUGOUT_WALL)
+				block1(x, y + 4, z, B.DUGOUT_ROOF)
+				return
+			}
+			if (front) {
+				// 前面：地面の高さのまま、手すり代わりのネット
+				block1(x, y, z, B.DUGOUT_WALL)
+				block1(x, y + 1, z, B.BACKSTOP)
+				return
+			}
+			// 中：床を1段下げる
+			block1(x, y - 1, z, B.DUGOUT_FLOOR)
+			block1(x, y, z, "Air")
+			block1(x, y + 4, z, B.DUGOUT_ROOF)
+			if (q >= p1 - 1.4) block1(x, y, z, B.BENCH) // 背面沿いのベンチ（木のハーフブロック）
+		})
+		// 出入口の階段（ホーム寄りの端、前面に穴を開ける）
+		eachLine(o, side, a0 + 1, a0 + 2.5, p0, p0 + 0.4, function (x, z) {
+			block1(x, o[1], z, "Air")
+			block1(x, o[1] + 1, z, "Air")
+			block1(x, o[1] - 1, z, B.DUGOUT_FLOOR)
+		})
+		// 屋根の上の照明
+		const l1 = lineXZ(side, a0 + 1, p1),
+			l2 = lineXZ(side, a1 - 1, p1)
+		block1(o[0] + Math.round(l1[0]), y + 5, o[2] + Math.round(l1[1]), B.LOBBY_LAMP)
+		block1(o[0] + Math.round(l2[0]), y + 5, o[2] + Math.round(l2[1]), B.LOBBY_LAMP)
+	}
+	// ブルペン：ライン沿いに2レーン（土・盛ったマウンド・投手板・ホームベース）、後ろにネット、控えのベンチ
+	function buildBullpen(o, side) {
+		const P = F.BULLPEN
+		const a0 = P.ALONG
+		const a1 = a0 + 18.44 + 4
+		const y = o[1]
+		const lanes = [P.PERP[0] + 2.5, P.PERP[0] + 6.5]
+		// 土のエリア
+		eachLine(o, side, a0 - 3, a1 + 1, P.PERP[0], P.PERP[1], function (x, z, a, q) {
+			rect(x, y + 1, z, x, y + 3, z, "Air")
+			block1(x, y, z, Math.abs(q - lanes[0]) <= 1.2 || Math.abs(q - lanes[1]) <= 1.2 ? B.DIRT : B.GRASS)
+		})
+		for (let i = 0; i < lanes.length; i++) {
+			const q = lanes[i]
+			// マウンド（半ブロック盛り）
+			eachLine(o, side, a0 - 1.6, a0 + 1.6, q - 1.6, q + 1.6, function (x, z, a, qq) {
+				if ((a - a0) * (a - a0) + (qq - q) * (qq - q) <= 2.9) block1(x, y + 1, z, B.MOUND)
+			})
+			// ホームベース
+			const hp = lineXZ(side, a0 + 18.44, q)
+			block1(o[0] + Math.round(hp[0]), y + 1, o[2] + Math.round(hp[1]), "White Concrete Slab")
+		}
+		// 捕手の後ろのネット
+		eachLine(o, side, a1, a1 + 0.4, P.PERP[0], P.PERP[1], function (x, z) {
+			rect(x, y + 1, z, x, y + 4, z, B.BACKSTOP)
+		})
+		// 控え投手のベンチ（外側）＋照明
+		eachLine(o, side, a0 + 3, a0 + 14, P.PERP[1] - 0.4, P.PERP[1], function (x, z) {
+			block1(x, y + 1, z, B.BENCH)
+		})
+		const lp = [lineXZ(side, a0 - 3, P.PERP[1]), lineXZ(side, a1 + 1, P.PERP[1])]
+		for (let i = 0; i < lp.length; i++) lamp(o[0] + Math.round(lp[i][0]), y, o[2] + Math.round(lp[i][1]), 5)
 	}
 
 	// ---------------- 石造りのロビー ----------------

@@ -290,6 +290,7 @@ tick = function (ms) {
 	}
 	try {
 		Match.tick(t)
+		Bats.tick(t)
 	} catch (e) {
 		U.warn("match", e)
 	}

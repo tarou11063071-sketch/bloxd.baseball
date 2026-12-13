@@ -86,10 +86,37 @@ const Minigames = (function () {
 			h.rect(o[0] + x - 1, o[1], o[2] + LANE_PLATE_Z - 2, o[0] + x + 1, o[1], o[2] + LANE_PLATE_Z + 21, B.DIRT)
 			for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (dx * dx + dz * dz <= 5) h.block1(o[0] + x + dx, o[1] + 1, o[2] + Math.floor(LANE_PLATE_Z + 18.94) + dz, B.MOUND)
 			h.rect(o[0] + x - 4, o[1] + 1, o[2] + LANE_PLATE_Z - 5, o[0] + x + 4, o[1] + 5, o[2] + LANE_PLATE_Z - 5, B.BACKSTOP)
+			// 本格的なブルペン：左右のネット、ホームベース、投手板、ベンチ、照明
+			h.rect(o[0] + x - 6, o[1] + 1, o[2] + LANE_PLATE_Z - 5, o[0] + x - 6, o[1] + 3, o[2] + LANE_PLATE_Z + 22, "Net")
+			h.rect(o[0] + x + 6, o[1] + 1, o[2] + LANE_PLATE_Z - 5, o[0] + x + 6, o[1] + 3, o[2] + LANE_PLATE_Z + 22, "Net")
+			h.block1(o[0] + x, o[1] + 1, o[2] + Math.floor(LANE_PLATE_Z), "White Concrete Slab")
+			h.block1(o[0] + x, o[1] + 2, o[2] + Math.floor(LANE_PLATE_Z + 18.44), "White Concrete Slab")
+			h.rect(o[0] + x - 5, o[1] + 1, o[2] + LANE_PLATE_Z + 2, o[0] + x - 5, o[1] + 1, o[2] + LANE_PLATE_Z + 8, B.BENCH)
+			for (let k = 0; k < 2; k++) {
+				const lx = o[0] + x + (k ? 5 : -5), lz = o[2] + LANE_PLATE_Z + 22
+				h.rect(lx, o[1] + 1, lz, lx, o[1] + 6, lz, B.LOBBY_PILLAR)
+				h.block1(lx, o[1] + 7, lz, B.LOBBY_LAMP)
+			}
 		}
+		// レーン → 通路 の石畳
+		area(-97, LANE_PLATE_Z + 25, -63, RZ - 5, B.LOBBY_FLOOR)
 		// ノック用グラウンド
 		area(KNOCK_C[0] - 23, KNOCK_C[1] - 23, KNOCK_C[0] + 23, KNOCK_C[1] + 23, B.AREA_FLOOR)
 		h.rect(o[0] + KNOCK_C[0] - 1, o[1] + 1, o[2] + KNOCK_C[1] + 22, o[0] + KNOCK_C[0] + 1, o[1] + 3, o[2] + KNOCK_C[1] + 22, B.PAD_RED) // 送球目標
+		// ノック場：外周ネット（通路側に出入口）＋四隅の照明＋ベンチ
+		for (let k = -23; k <= 23; k++) {
+			if (Math.abs(k) > 3) h.rect(o[0] + KNOCK_C[0] + k, o[1] + 1, o[2] + KNOCK_C[1] + 23, o[0] + KNOCK_C[0] + k, o[1] + 3, o[2] + KNOCK_C[1] + 23, "Net")
+			h.rect(o[0] + KNOCK_C[0] + k, o[1] + 1, o[2] + KNOCK_C[1] - 23, o[0] + KNOCK_C[0] + k, o[1] + 3, o[2] + KNOCK_C[1] - 23, "Net")
+			h.rect(o[0] + KNOCK_C[0] - 23, o[1] + 1, o[2] + KNOCK_C[1] + k, o[0] + KNOCK_C[0] - 23, o[1] + 3, o[2] + KNOCK_C[1] + k, "Net")
+			h.rect(o[0] + KNOCK_C[0] + 23, o[1] + 1, o[2] + KNOCK_C[1] + k, o[0] + KNOCK_C[0] + 23, o[1] + 3, o[2] + KNOCK_C[1] + k, "Net")
+		}
+		for (let cx = -1; cx <= 1; cx += 2)
+			for (let cz = -1; cz <= 1; cz += 2) {
+				const lx = o[0] + KNOCK_C[0] + cx * 22, lz = o[2] + KNOCK_C[1] + cz * 22
+				h.rect(lx, o[1] + 1, lz, lx, o[1] + 7, lz, B.LOBBY_PILLAR)
+				h.block1(lx, o[1] + 8, lz, B.LOBBY_LAMP)
+			}
+		h.rect(o[0] + KNOCK_C[0] + 8, o[1] + 1, o[2] + KNOCK_C[1] + 21, o[0] + KNOCK_C[0] + 16, o[1] + 1, o[2] + KNOCK_C[1] + 21, B.BENCH)
 		// 盗塁用ダイヤモンド（一塁→二塁→三塁）
 		area(5, RZ - 54, 44, RZ - 18, B.AREA_FLOOR)
 		h.rect(o[0] + 37, o[1], o[2] + RZ - 50, o[0] + 39, o[1], o[2] + RZ - 22, B.DIRT)
@@ -97,6 +124,13 @@ const Minigames = (function () {
 		const bs = [STEAL.b1, STEAL.b2, STEAL.b3]
 		for (let i = 0; i < bs.length; i++) h.block1(o[0] + Math.floor(bs[i][0]), o[1] + 1, o[2] + Math.floor(bs[i][1]), "White Concrete Slab")
 		for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (dx * dx + dz * dz <= 5) h.block1(o[0] + Math.floor(STEAL.p[0]) + dx, o[1], o[2] + Math.floor(STEAL.p[1]) + dz, B.DIRT)
+		// 盗塁場：照明とベンチ
+		const sl = [[6, RZ - 53], [43, RZ - 53], [6, RZ - 19], [43, RZ - 19]]
+		for (let i = 0; i < sl.length; i++) {
+			h.rect(o[0] + sl[i][0], o[1] + 1, o[2] + sl[i][1], o[0] + sl[i][0], o[1] + 6, o[2] + sl[i][1], B.LOBBY_PILLAR)
+			h.block1(o[0] + sl[i][0], o[1] + 7, o[2] + sl[i][1], B.LOBBY_LAMP)
+		}
+		h.rect(o[0] + 7, o[1] + 1, o[2] + RZ - 30, o[0] + 7, o[1] + 1, o[2] + RZ - 40, B.BENCH)
 	}
 
 	// ---------------- 共通：開始・終了・報酬 ----------------
@@ -144,6 +178,7 @@ const Minigames = (function () {
 		if (!sess) return
 		delete sessions[pid]
 		if (areaUser[sess.g.id] === pid) delete areaUser[sess.g.id]
+		Bats.detach("pp" + pid)
 		for (let i = sess.meshes.length - 1; i >= 0; i--) U.call("deleteEntity", [sess.meshes[i]])
 		sess.meshes = []
 		for (let j = 0; j < sess.balls.length; j++) if (Balls.get(sess.balls[j].id)) Balls.destroy(sess.balls[j], "minigame")
@@ -440,6 +475,7 @@ const Minigames = (function () {
 			sess.meshes.push(id)
 			U.call("setPosition", [id, g.x + 0.95, g.gt, g.plateZ])
 			U.call("setEntityRotation", [id, 0, -Math.PI / 2, 0])
+			Bats.attachNpc("pp" + sess.pid, id, [g.x + 0.95, g.gt, g.plateZ], 1)
 		}
 	}
 	CLICK.pitchprac = function (sess) {
@@ -455,6 +491,7 @@ const Minigames = (function () {
 			const stuff = U.clamp((traj.kmh - 120) / 40 + (Math.abs(def.h) + Math.abs(def.v)) * 0.4 + (def.s || 0) * 0.4, 0, 1.5)
 			const chase = Math.max(0.05, 0.35 - (Math.max(Math.abs(nx), Math.abs(ny)) - 1) * 0.5 + (def.v < -0.6 ? 0.15 : 0))
 			const swing = Math.random() < (inZone ? 0.78 : chase)
+			if (swing) Bats.swingNpc("pp" + pid)
 			let msgJa = "",
 				msgEn = ""
 			if (!swing) {
