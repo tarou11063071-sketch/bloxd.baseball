@@ -2,7 +2,7 @@
 // 01_config.js — 全設定値（ここを書き換えるだけで調整できるようにする）
 // 座標系: ホーム→マウンド(センター)方向が +Z、上が +Y。
 //         捕手から見て 左(三塁側/レフト) が +X、右(一塁側/ライト) が -X。
-// 長さの単位は 1ブロック。表示用の「m」は METERS_PER_BLOCK で換算。
+// 実寸スケール: 1ブロック = 1m（投手板18.44m・塁間27.43m・両翼100m・中堅122m）。
 // =====================================================================
 
 const CFG = {
@@ -18,23 +18,25 @@ const CFG = {
 		DB_KEY_ORIGIN: "bb_field_origin_v1", // 生成位置をロビーDBに保存
 		DB_KEY_BUILT: "bb_field_built_v1", // 生成済みフラグ（同じ位置なら再生成しない）
 
-		MOUND_DIST: 18, // ホーム→投手板
-		MOUND_R: 3, // マウンド半径
-		MOUND_HEIGHT: 0.5, // スラブ1段分
-		BASE_DIST: 26, // 塁間
-		INFIELD_R: 28, // マウンド中心からの内野土の半径
-		HOME_CIRCLE_R: 4.5,
-		BASE_PATH_W: 2.2,
-		FENCE_LINE: 76, // 両翼フェンス距離
-		FENCE_CENTER: 95, // センターフェンス距離
+		MOUND_DIST: 18.44, // ホーム→投手板（公認野球規則 18.44m）
+		MOUND_R: 2.7, // マウンド半径（直径5.48m）
+		MOUND_HEIGHT: 0.5, // スラブ1段分（実物は25.4cm）
+		BASE_DIST: 27.43, // 塁間 27.431m
+		INFIELD_R: 29, // 投手板からの内野土の半径（95ft）
+		HOME_CIRCLE_R: 4,
+		BASE_PATH_W: 2.0,
+		FENCE_LINE: 100, // 両翼 100m
+		FENCE_CENTER: 122, // 中堅 122m
 		FENCE_H: 4, // フェンス高さ（この上を越えたらホームラン）
-		WARNING_TRACK: 3.5,
-		POLE_H: 16,
-		FOUL_W: 14, // ファウルグラウンドの幅
-		BEHIND_HOME: 14, // ホーム後方の地面
-		BACKSTOP_Z: -11, // バックネット
-		BACKSTOP_HALF_W: 13,
-		BACKSTOP_H: 8,
+		WARNING_TRACK: 4.5,
+		POLE_H: 20,
+		FOUL_W: 16, // ファウルグラウンドの幅
+		BEHIND_HOME: 19, // ホーム後方の地面
+		BACKSTOP_Z: -16, // バックネット（本塁から約18m）
+		BACKSTOP_HALF_W: 15,
+		BACKSTOP_H: 9,
+		STANDS_ROWS: 10, // 内野観戦席の段数
+		STANDS_LEN: 70, // 観戦席の長さ（ファウルライン沿い）
 		CLEAR_HEIGHT: 7, // 地面の上を何段 Air で掃除するか（地形の木や丘を消す）
 		BLOCKS_PER_TICK: 9000, // 1tick あたりに置くブロック数の目安
 		SCOREBOARD_BACK: 9, // センターフェンスの何ブロック後ろにスコアボード
@@ -59,19 +61,27 @@ const CFG = {
 			LAMP_B: "Lime Concrete",
 			LAMP_S: "Yellow Concrete",
 			LAMP_O: "Red Concrete",
-			BATTER_STAND: "Invisible Solid",
+			STAND_SEAT: "Light Gray Concrete",
+			STAND_SEAT2: "Blue Concrete",
+			LOBBY_FLOOR: "Smooth Stone",
+			PAD_RED: "Red Concrete",
+			PAD_BLUE: "Blue Concrete",
+			PAD_STANDS: "Yellow Concrete",
+			PAD_PRACTICE: "Lime Concrete",
+			AREA_FLOOR: "Grass Block",
+			TARGET_FRAME: "Black Concrete",
 		},
 	},
 
 	// ---------------- ストライクゾーン（ホームベース上の3D枠） ----------------
 	ZONE: {
-		WIDTH: 1.4,
-		BOTTOM: 0.75, // 地面からの高さ
-		TOP: 2.35,
-		DEPTH: 0.9,
-		BAR: 0.03, // 白枠の太さ
+		WIDTH: 0.52, // ホームベース幅43.2cm + ボール分
+		BOTTOM: 0.5, // 地面からの高さ（ひざ）
+		TOP: 1.2, // 胸の高さ
+		DEPTH: 0.43,
+		BAR: 0.015, // 白枠の太さ
 		GRID: true, // 9分割の補助線
-		BALL_TOLERANCE: 0.1, // ボールがかすればストライク
+		BALL_TOLERANCE: 0.04, // ボールがかすればストライク
 	},
 
 	// メッシュの位置補正（Bloxd のメッシュ原点が中心でない場合にここで調整）
@@ -79,7 +89,7 @@ const CFG = {
 
 	// ---------------- ボール ----------------
 	BALL: {
-		SIZE: 0.2, // 0.18〜0.22
+		SIZE: 0.15, // 実物7.4cmより少し大きめ（見やすさ優先）
 		COLOR: [255, 255, 255],
 		EMISSIVE: [255, 255, 255],
 		HIDE_DIST: 200,
@@ -93,12 +103,15 @@ const CFG = {
 
 	// ---------------- 投球 ----------------
 	PITCH: {
-		TIME_K: 120, // 到達時間(秒) = TIME_K / 球速(km/h)  例: 150km/h → 0.8 秒
-		GRAVITY: 2.4, // 見た目用の重力（遅い球ほど山なりになる）
-		RELEASE_HEIGHT: 1.9, // マウンド上面からのリリース高さ
-		RELEASE_SIDE: 0.45, // 利き腕側へのずれ
-		RELEASE_FORWARD: 1.2, // 投手板より前でリリース
-		CATCH_BACK: 1.0, // ホームベース中心から捕手ミットまで
+		// 到達時間(秒) = TIME_K / 球速(km/h)。実物は約 66（150km/h→0.44秒）。
+		// サーバー tick(50ms) と通信遅延を考えて少しだけ遅くしている（150km/h → 0.57秒）。
+		TIME_K: 85,
+		GRAVITY: 9.8, // 実際の重力（遅い球ほど山なりになる）
+		BREAK_SCALE: 0.55, // 変化量の実寸換算（スライダー横約35cm・フォーク落差約55cm）
+		RELEASE_HEIGHT: 1.75, // マウンド上面からのリリース高さ
+		RELEASE_SIDE: 0.5, // 利き腕側へのずれ
+		RELEASE_FORWARD: 1.6, // 投手板より前でリリース
+		CATCH_BACK: 0.8, // ホームベース中心から捕手ミットまで
 		WINDUP_MS: 550, // CPU の投球モーション
 		HUMAN_WINDUP_MS: 350,
 		NEXT_PITCH_MS: 1600, // 結果表示→次の投球（テンポ重視：1.5〜2秒）
@@ -106,16 +119,23 @@ const CFG = {
 		AFTER_HR_MS: 3000, // ホームランの余韻
 		FIRST_PITCH_MS: 1200, // 打席に入ってから初球まで
 		CPU_STRIKE_RATE: 0.64,
-		CONTROL_SCATTER: 0.06, // 人間投手の制球ブレ
+		CONTROL_SCATTER: 0.04, // 人間投手の制球ブレ（調子で増減）
 		SPEED_JITTER: 2.5, // km/h のばらつき
 	},
 
 	// ---------------- 打撃 ----------------
 	BAT: {
-		EYE_BACK: 4.6, // ホームベース中心から何ブロック後ろに立つか（パワプロ視点）
-		STAND_ON_BLOCK: true, // 1段高い透明ブロックに立って見下ろす視点にする
-		CURSOR_W: 0.56, // ミートカーソル（通常）
-		CURSOR_H: 0.4,
+		// 打者はバッターボックスの中に立ち、カメラは打者の斜め後ろ上（パワプロ視点）に固定。
+		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
+		CAMERA: "fixed",
+		BOX_OFFSET_X: 0.95, // ホームベース中心から打者の立ち位置までの横距離
+		CAM_BACK: 3.2, // カメラ: ホームベースの何m後ろ
+		CAM_HEIGHT: 1.85, // カメラの高さ
+		CAM_FOV: 48,
+		CAM_LOOK_YAW: 14, // マウスで動かせる視点の範囲（度）
+		CAM_LOOK_PITCH: 10,
+		CURSOR_W: 0.22, // ミートカーソル（通常）
+		CURSOR_H: 0.16,
 		POWER_CURSOR_SCALE: 0.72, // 右クリック=強振時のカーソル縮小率
 		POWER_BONUS: 1.07, // 強振の飛距離ボーナス
 		CORE_R: 0.24, // 芯の半径（カーソル正規化座標）
@@ -124,33 +144,38 @@ const CFG = {
 		HIT_WINDOW_MS: 150, // これより大きくずれたら空振り
 		EARLY_WHIFF_MS: 230, // これより早いスイングは空振り（早すぎ）
 		SPRAY_MAX_DEG: 52, // タイミング最大ずれ時の打球角度（45°超はファウル）
-		EXIT_MIN: 22, // 打球初速（ブロック/秒）。芯で約45 → 約130m
-		EXIT_RANGE: 20,
-		CORE_BONUS: 1.08,
-		GRAVITY: 16, // 打球の重力
+		EXIT_MIN: 24, // 打球初速（m/秒）。芯でとらえて約48m/s(173km/h) → 約130m
+		EXIT_RANGE: 21,
+		CORE_BONUS: 1.07,
+		GRAVITY: 9.8, // 打球の重力（実物）
+		DRAG: 0.0042, // 空気抵抗係数 k（加速度 = -k|v|v、揚力込みの実効値）
+		BOUNCE: 0.35, // 地面での跳ね返り
+		ROLL_FRICTION: 0.72,
 		HIT_CAMERA: true, // 打球を追う中継カメラ
 		HIT_CAMERA_MIN_SPEED: 26,
 	},
 
-	// 表示用：1ブロック = 何m（フェンス95ブロック → 約122m）
-	METERS_PER_BLOCK: 1.28,
+	// 表示用：1ブロック = 何m（実寸なので 1）
+	METERS_PER_BLOCK: 1,
 
 	// ---------------- 守備（簡易判定） ----------------
 	FIELDERS: [
 		// angle: センター方向0°、+ がレフト側。dist: ホームからの距離
-		{ name: "投手", angle: 0, dist: 17, infield: true },
-		{ name: "一塁手", angle: -36, dist: 26, infield: true },
-		{ name: "二塁手", angle: -14, dist: 35, infield: true },
-		{ name: "遊撃手", angle: 14, dist: 35, infield: true },
-		{ name: "三塁手", angle: 36, dist: 26, infield: true },
-		{ name: "左翼手", angle: 28, dist: 70, infield: false },
-		{ name: "中堅手", angle: 0, dist: 78, infield: false },
-		{ name: "右翼手", angle: -28, dist: 70, infield: false },
+		{ name: "投手", en: "pitcher", angle: 0, dist: 18, infield: true },
+		{ name: "一塁手", en: "1B", angle: -38, dist: 30, infield: true },
+		{ name: "二塁手", en: "2B", angle: -15, dist: 44, infield: true },
+		{ name: "遊撃手", en: "SS", angle: 15, dist: 44, infield: true },
+		{ name: "三塁手", en: "3B", angle: 38, dist: 30, infield: true },
+		{ name: "左翼手", en: "LF", angle: 29, dist: 88, infield: false },
+		{ name: "中堅手", en: "CF", angle: 0, dist: 100, infield: false },
+		{ name: "右翼手", en: "RF", angle: -29, dist: 88, infield: false },
 	],
-	FIELDER_SPEED: 6.2, // 野手の走る速さ（ブロック/秒）
-	FIELDER_REACT: 0.6, // 反応時間（秒）
+	FIELDER_SPEED: 7.0, // 野手の走る速さ（m/秒）
+	FIELDER_REACT: 0.5, // 反応時間（秒）
 	FIELDER_REACH: 2.0,
-	GROUNDER_REACH: [0.8, 70], // ゴロ: 守備範囲 = a + b / 打球初速
+	GROUNDER_REACH: [1.0, 85], // ゴロ: 守備範囲 = a + b / 打球初速
+	// 判定距離（m）: これ未満の落下はポテンヒット / 以上で長打
+	HIT_DIST: { BLOOP: 60, DOUBLE: 88, TRIPLE: 108, GAP: 12 },
 
 	// ---------------- サウンド（Bloxd に実在する名前のみ） ----------------
 	SOUNDS: {
@@ -180,7 +205,40 @@ const CFG = {
 		PREV: "ArrowLeft",
 		NEXT: "ArrowRight",
 		CPU_MODE: "KeyC",
+		MENU: "KeyN",
+		LANG: "KeyJ",
 	},
+
+	// ---------------- ロビー・観戦・チーム ----------------
+	LOBBY: {
+		Z: -42, // ロビー中心（ホームから後方）
+		HALF_W: 22,
+		HALF_D: 11,
+		PAD_HOLD_MS: 700, // パッドに乗ってから決定までの時間
+		ON_DECK_AT: 1, // 打順があと何人で次打者サークルへ移動するか
+	},
+
+	// ---------------- 練習ミニゲーム ----------------
+	// エリアはホーム後方（ロビーのさらに後ろ）に自動生成。座標はホーム基準の相対値。
+	MINI: {
+		ROW_Z: -70, // ミニゲームエリアの手前の z
+		REWARD_COIN: 0.25, // スコア×係数 = コイン（ゲームごとの rw も掛かる）
+		REWARD_XP: 0.4, // スコア×係数 = XP
+		COMBO_STEP: 0.1, // 連続成功ごとの倍率上昇
+		COMBO_MAX: 2.0,
+	},
+
+	// ---------------- 調子（1=絶不調 … 5=絶好調） ----------------
+	CONDITION: {
+		START: 3,
+		NAMES_JA: ["", "絶不調", "不調", "普通", "好調", "絶好調"],
+		NAMES_EN: ["", "Awful", "Cold", "Normal", "Hot", "On Fire"],
+		REWARD_MULT: [0, 0.8, 0.9, 1.0, 1.2, 1.5], // 報酬倍率
+		BAT_MULT: [0, 0.94, 0.97, 1.0, 1.03, 1.06], // 打球初速
+		CONTROL_MULT: [0, 1.6, 1.25, 1.0, 0.8, 0.6], // 制球ブレ
+		UP_STREAK: 3, // 連続成功でこの回数ごとに調子+1
+	},
+	DEFAULT_LANG: "ja", // "ja" | "en"
 
 	CUSTOM_SLOTS: 5,
 	DB_KEY_CUSTOM: "bb_custom_pitches_v1",

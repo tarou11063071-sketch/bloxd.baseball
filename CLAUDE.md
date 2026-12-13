@@ -30,9 +30,10 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 | `src/05_pitching.js` | `Pitching`: CPU投手 / 人間投手（狙いマーカー・持ち球切替）、投球中ボールの更新と見逃し判定 |
 | `src/06_batting.js` | `Batting`: 打者視点・3Dミートカーソル・スイング評価・打球物理・簡易守備判定・HR演出・中継カメラ |
 | `src/07_profile.js` | `Profile`: XP/コイン、球種解放（必要XPは所持数で増加）、持ち球（1方向2・合計12）、オリジナル作成/改造、DB保存 |
-| `src/08_game.js` | `Game`: 打者/投手/順番待ち、カウント、結果処理、報酬 |
-| `src/09_ui.js` | `UI`: HUD(RightInfoText)、customButtons、ショップ画面を使った専用UI（ラボ/解放/持ち球/CPU設定） |
-| `src/10_main.js` | コールバック登録・コマンド（`/bat` `/pitch` `/lab` `/clearballs` …） |
+| `src/08_game.js` | `Game`: フリー打撃/順番待ち、チーム戦（赤/青・打順・ネクストバッターズサークル・走者と得点・攻守交代）、観戦席、スタジアム練習の占有、結果と報酬 |
+| `src/09_ui.js` | `UI`: HUD(RightInfoText)、役割ごとの customButtons、ショップ画面を使った専用UI（メニュー/ラボ/解放/持ち球/CPU設定） |
+| `src/10_main.js` | コールバック登録・コマンド（`/menu` `/team` `/mini` `/lang` `/bat` `/pitch` `/lab` `/clearballs` …）、ロビーのパッド判定 |
+| `src/11_minigames.js` | `Minigames`: 7種の練習ミニゲーム（専用エリア自動生成・スコア/コンボ/調子・ハイスコア） |
 
 モジュール間は「呼び出し時に参照」するだけなので順序依存はない（トップレベル初期化で他モジュールの関数を呼ばないこと）。
 
@@ -60,6 +61,11 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 
 ## 座標系・ゲーム設計
 
+- **実寸スケール（1ブロック=1m）**: 投手板 18.44m・塁間 27.43m・両翼 100m・中堅 122m・ゾーン幅 0.52m。打球は重力 9.8 + 空気抵抗（`CFG.BAT.DRAG`）。
+- 打者はバッターボックス内に立ち、`gameCamera`(fixed＋playerLook) で打者の斜め後ろ上から見る。カーソルは `getPlayerFacingInfo` の camPos/dir から計算（実機で視点が動かない場合は `CFG.BAT.CAMERA = "firstPerson"`）。
+- エリア配置（ホーム基準）: ロビー z=-42（パッド12個）、観戦席は両ファウルライン外、練習エリアは z≈-70〜-125（投球レーン x=-95/-80/-65、ノック x≈-30、盗塁 x≈10〜38）。ホームラン競争・実践打撃はメインスタジアムを占有。
+- 文言はすべて `L(pid, "日本語", "English")`。全員向けは `L_each(fn)`。言語は Profile.lang（/lang・[J]・ロビーの白パッド）。
+- 調子(1〜5)は連続成功で上がり、報酬倍率・打球初速・制球に影響（`CFG.CONDITION`）。
 - 原点 `origin` = ホームベース位置の **地面ブロック**。ホーム→センターが **+Z**、捕手から見て左(三塁/レフト)が **+X**。
 - 原点は `CFG.FIELD.ORIGIN`、なければロビーDB、なければ「最初に入ったプレイヤーの足元（参加3秒後）」。`/buildfield` で作り直し（オーナーのみ）。
 - 投球軌道（`04_pitches.js` 冒頭のコメント参照）は p=1 で必ず目標点に到達する式。到達時間 = `TIME_K / 球速`。
@@ -74,7 +80,8 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 - `setEntityRotation` がメッシュ（ホームベース先端・CPU投手 Person）に効くか。
 - ショップ項目で `cost` を省略したとき無料で「購入」できるか（できない場合はチャットコマンド `/mypitch` `/unlock` `/equip` で代替可能）。
 - 通信遅延: `CFG.BAT.LATENCY_COMP_MS`（既定110ms）。各自 `/timing ±ms` で調整。
-- World Code の文字数上限（未記載）。現在 dist は約 120KB。
+- World Code の文字数上限（未記載）。現在 dist は約 190KB。
+- `gameCamera` の `playerLook` 中に `getPlayerFacingInfo` がカメラの向きを返すか（返さなければ CAMERA を firstPerson に）。
 
 ## コーディング規約
 

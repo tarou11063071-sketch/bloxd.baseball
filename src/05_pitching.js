@@ -74,6 +74,7 @@ const Pitching = (function () {
 			const d = Pitches.get(mode.slice(2))
 			if (d) return d
 		}
+		if (mode === "hrderby") return Pitches.get(Math.random() < 0.7 ? "straight" : U.pick(["twoseam", "change", "slider"])) // ホームラン競争は打ちごろ
 		if (mode === "draft") return UI.draftDef(batterId) // ラボの試作球（保存前に試せる）
 		if (mode.indexOf("c:") === 0) {
 			const d2 = Profile.customDef(batterId, Number(mode.slice(2)))
@@ -104,7 +105,7 @@ const Pitching = (function () {
 		const t = U.now()
 		windup = { def: def, target: target, pitcherId: pitcherId, hand: h, releaseAt: t + ms }
 		const b = Game.batter()
-		if (b) U.flash(b, "middleTextLower", pitcherId ? "投手 投球モーション…" : "CPU 投球モーション…", ms)
+		if (b) U.flash(b, "middleTextLower", pitcherId ? L(b, "投手 投球モーション…", "Pitcher winding up...") : L(b, "CPU 投球モーション…", "CPU winding up..."), ms)
 	}
 
 	function release() {
@@ -231,16 +232,16 @@ const Pitching = (function () {
 	function humanThrow(pid) {
 		if (pid !== human) return
 		if (!isIdle() || U.now() < nextPitchAt) {
-			U.flash(pid, "middleTextLower", "まだ投げられません（前の投球の判定中）", 700)
+			U.flash(pid, "middleTextLower", L(pid, "まだ投げられません（前の投球の判定中）", "Not yet - previous pitch in play"), 700)
 			return
 		}
 		if (!aimPoint) updateAim()
 		if (!aimPoint) {
-			U.flash(pid, "middleTextLower", "ホームベースの方を向いて狙いを定めてください", 1200)
+			U.flash(pid, "middleTextLower", L(pid, "ホームベースの方を向いて狙いを定めてください", "Face home plate to aim"), 1200)
 			return
 		}
 		const def = currentPitch(pid)
-		const sc = CFG.PITCH.CONTROL_SCATTER
+		const sc = CFG.PITCH.CONTROL_SCATTER * Profile.condMult(pid, "CONTROL_MULT")
 		const target = [aimPoint[0] + U.rand(-sc, sc), aimPoint[1] + U.rand(-sc, sc), aimPoint[2]]
 		startWindup(def, target, pid, hand(pid), CFG.PITCH.HUMAN_WINDUP_MS)
 	}

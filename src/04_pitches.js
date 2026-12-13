@@ -48,6 +48,9 @@ const Pitches = (function () {
 		{ key: "gyro",     name: "ジャイロボール",   speed: 146, h: 0.05,  v: 0.06,  s: 0.80, pow: 2.0, decel: -0.08, cat: "knuckle" },
 		{ key: "eephus",   name: "超スローボール",   speed: 70,  h: 0.0,   v: -0.30, s: 0.30, pow: 1.6, decel: 0.05,  cat: "knuckle", bonus: true },
 	]
+	// prettier-ignore
+	const EN = {"straight": "Four-seam Fastball", "moving": "Moving Fastball", "twoseam": "Two-seam", "cutter": "Cutter", "slider": "Slider", "hslider": "Hard Slider", "slurve": "Slurve", "curve": "Curveball", "scurve": "Slow Curve", "dcurve": "Drop Curve", "kcurve": "Knuckle Curve", "fork": "Forkball", "sff": "Splitter (SFF)", "change": "Changeup", "cchange": "Circle Change", "palm": "Palmball", "knuckle": "Knuckleball", "sinker": "Sinker", "shoot": "Shuuto", "gyro": "Gyroball", "eephus": "Eephus (Super Slow)"}
+	for (let i = 0; i < LIST.length; i++) LIST[i].en = EN[LIST[i].key] || LIST[i].name
 	const BY_KEY = {}
 	for (let i = 0; i < LIST.length; i++) BY_KEY[LIST[i].key] = LIST[i]
 
@@ -66,12 +69,12 @@ const Pitches = (function () {
 
 	// ---------------- 変化の方向（持ち球は 1方向あたり最大2球種 × 6方向 = 最大12球種） ----------------
 	const DIRS = [
-		{ key: "fast", name: "速球" },
-		{ key: "slide", name: "スライダー方向" },
-		{ key: "curve", name: "カーブ方向" },
-		{ key: "fall", name: "フォーク方向" },
-		{ key: "sink", name: "シンカー方向" },
-		{ key: "shoot", name: "シュート方向" },
+		{ key: "fast", name: "速球", en: "Fastball" },
+		{ key: "slide", name: "スライダー方向", en: "Slider dir." },
+		{ key: "curve", name: "カーブ方向", en: "Curve dir." },
+		{ key: "fall", name: "フォーク方向", en: "Fork dir." },
+		{ key: "sink", name: "シンカー方向", en: "Sinker dir." },
+		{ key: "shoot", name: "シュート方向", en: "Shuuto dir." },
 	]
 	// prettier-ignore
 	const DIR_OF = {
@@ -86,9 +89,14 @@ const Pitches = (function () {
 	function dirs() {
 		return DIRS
 	}
-	function dirName(key) {
-		for (let i = 0; i < DIRS.length; i++) if (DIRS[i].key === key) return DIRS[i].name
+	function dirName(key, pid) {
+		for (let i = 0; i < DIRS.length; i++) if (DIRS[i].key === key) return L(pid, DIRS[i].name, DIRS[i].en)
 		return key
+	}
+	// 球種名（オリジナルは付けた名前のまま）
+	function nameOf(def, pid) {
+		if (!def) return "-"
+		return def.cat === "custom" || !def.en ? def.name : L(pid, def.name, def.en)
 	}
 
 	// ---------------- オリジナル変化球 ----------------
@@ -149,9 +157,9 @@ const Pitches = (function () {
 	function customFromPreset(def) {
 		return sanitizeCustom({ base: def.key, name: def.name + "改", speed: def.speed })
 	}
-	function describeCustom(c) {
+	function describeCustom(c, pid) {
 		const s = sanitizeCustom(c)
-		return "元:" + get(s.base).name + " " + s.speed + "km/h 変化量Lv" + s.lv + " キレ" + s.kire + " 重さ" + s.weight + " 揺れ" + s.wobble
+		return L(pid, "元:", "Base: ") + nameOf(get(s.base), pid) + " " + s.speed + "km/h " + L(pid, "変化量Lv", "Break Lv") + s.lv + L(pid, " キレ", " Bite ") + s.kire + L(pid, " 重さ", " Weight ") + s.weight + L(pid, " 揺れ", " Wobble ") + s.wobble
 	}
 
 	// ---------------- 軌道 ----------------
@@ -159,20 +167,21 @@ const Pitches = (function () {
 	function buildTrajectory(def, opts) {
 		const hand = opts.hand || 1
 		const kmh = Math.round(def.speed + U.rand(-1, 1) * CFG.PITCH.SPEED_JITTER)
-		const T = Math.max(0.35, CFG.PITCH.TIME_K / kmh) // 秒
+		const T = Math.max(0.3, CFG.PITCH.TIME_K / kmh) // 秒
 		let h = def.h,
 			v = def.v
 		if (def.moving) {
-			h = U.rand(-0.2, 0.2)
-			v = U.rand(-0.16, 0.04)
+			h = U.rand(-0.28, 0.28)
+			v = U.rand(-0.22, 0.06)
 		}
 		// 右投手のスライダー方向(グラブ側)は捕手から見て右 = -X
-		const brk = [-h * hand, v, 0]
+		const bs = CFG.PITCH.BREAK_SCALE
+		const brk = [-h * hand * bs, v * bs, 0]
 		const P0 = opts.release.slice()
 		const P1 = opts.target.slice()
 		const Q1 = U.sub(P1, brk)
 		// ナックル系の揺れ（毎球ランダム）
-		const wob = def.wob || 0
+		const wob = (def.wob || 0) * CFG.PITCH.BREAK_SCALE
 		const w = wob > 0 ? { a: wob, f1: U.rand(1.1, 1.7), f2: U.rand(2.4, 3.4), p1: U.rand(0, 6.28), p2: U.rand(0, 6.28), p3: U.rand(0, 6.28), p4: U.rand(0, 6.28) } : null
 		const traj = {
 			def: def,
@@ -248,6 +257,7 @@ const Pitches = (function () {
 		catLabel: catLabel,
 		dirs: dirs,
 		dirName: dirName,
+		nameOf: nameOf,
 		sanitizeCustom: sanitizeCustom,
 		customPrice: customPrice,
 		modifyPrice: modifyPrice,

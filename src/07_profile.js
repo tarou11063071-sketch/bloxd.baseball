@@ -24,6 +24,10 @@ const Profile = (function () {
 			loadout: START.owned.slice(),
 			customs: slots,
 			stats: { ab: 0, h: 0, hr: 0, bb: 0, k: 0, best: 0, pk: 0, pout: 0 },
+			lang: CFG.DEFAULT_LANG,
+			cond: CFG.CONDITION.START, // 調子 1〜5
+			streak: 0, // 連続成功
+			hs: {}, // ミニゲームのハイスコア
 		}
 	}
 
@@ -44,6 +48,9 @@ const Profile = (function () {
 				}
 				if (Array.isArray(d.loadout)) p.loadout = d.loadout
 				if (d.stats) for (const k in p.stats) if (isFinite(d.stats[k])) p.stats[k] = d.stats[k]
+				if (d.lang === "ja" || d.lang === "en") p.lang = d.lang
+				if (isFinite(d.cond)) p.cond = U.clamp(Math.round(d.cond), 1, 5)
+				if (d.hs && typeof d.hs === "object") for (const k2 in d.hs) if (isFinite(d.hs[k2])) p.hs[k2] = d.hs[k2]
 			} catch (e) {
 				U.warn("profile.load", e)
 			}
@@ -55,7 +62,7 @@ const Profile = (function () {
 	function save(pid) {
 		const p = P[pid]
 		if (!p) return
-		const d = { xp: p.xp, coin: p.coin, owned: p.owned, loadout: p.loadout, customs: p.customs, stats: p.stats }
+		const d = { xp: p.xp, coin: p.coin, owned: p.owned, loadout: p.loadout, customs: p.customs, stats: p.stats, lang: p.lang, cond: p.cond, hs: p.hs }
 		U.call("setPlayerDbValue", [pid, KEY, JSON.stringify(d)])
 	}
 	function get(pid) {
@@ -98,16 +105,16 @@ const Profile = (function () {
 	function unlock(pid, key) {
 		const p = get(pid)
 		const d = Pitches.get(key)
-		if (!d) return { ok: false, msg: "その球種はありません" }
-		if (isOwned(pid, key)) return { ok: false, msg: d.name + " は解放済みです" }
+		if (!d) return { ok: false, msg: L(pid, "その球種はありません", "No such pitch") }
+		if (isOwned(pid, key)) return { ok: false, msg: Pitches.nameOf(d, pid) + L(pid, " は解放済みです", " is already unlocked") }
 		const cost = unlockCost(pid)
-		if (p.xp < cost) return { ok: false, msg: "XPが足りません（必要 " + cost + " / 所持 " + p.xp + "）" }
+		if (p.xp < cost) return { ok: false, msg: L(pid, "XPが足りません（必要 ", "Not enough XP (need ") + cost + " / " + p.xp + ")" }
 		p.xp -= cost
 		p.owned.push(key)
 		// 空きがあれば自動で持ち球に入れる
 		if (canEquip(pid, key).ok) p.loadout.push(key)
 		save(pid)
-		return { ok: true, msg: d.name + " を解放！（-" + cost + "XP）次の解放は " + unlockCost(pid) + "XP" }
+		return { ok: true, msg: Pitches.nameOf(d, pid) + L(pid, " を解放！（-", " unlocked! (-") + cost + L(pid, "XP）次の解放は ", "XP) Next unlock: ") + unlockCost(pid) + "XP" }
 	}
 
 	// ---------------- 持ち球（1方向2球種・合計12球種） ----------------
@@ -123,10 +130,10 @@ const Profile = (function () {
 	function canEquip(pid, key) {
 		const p = get(pid)
 		const d = defOf(pid, key)
-		if (!d) return { ok: false, msg: "未所持の球種です" }
-		if (p.loadout.indexOf(key) !== -1) return { ok: false, msg: "装備済みです" }
-		if (p.loadout.length >= MAX_LOADOUT) return { ok: false, msg: "持ち球は最大" + MAX_LOADOUT + "球種です" }
-		if (dirCount(pid, d.dir) >= MAX_PER_DIR) return { ok: false, msg: Pitches.dirName(d.dir) + "はすでに" + MAX_PER_DIR + "球種です（1方向最大" + MAX_PER_DIR + "）" }
+		if (!d) return { ok: false, msg: L(pid, "未所持の球種です", "You don't own that pitch") }
+		if (p.loadout.indexOf(key) !== -1) return { ok: false, msg: L(pid, "装備済みです", "Already equipped") }
+		if (p.loadout.length >= MAX_LOADOUT) return { ok: false, msg: L(pid, "持ち球は最大" + MAX_LOADOUT + "球種です", "Max " + MAX_LOADOUT + " pitches") }
+		if (dirCount(pid, d.dir) >= MAX_PER_DIR) return { ok: false, msg: Pitches.dirName(d.dir, pid) + L(pid, "はすでに" + MAX_PER_DIR + "球種です（1方向最大" + MAX_PER_DIR + "）", " is full (max " + MAX_PER_DIR + " per direction)") }
 		return { ok: true, msg: "" }
 	}
 	function validLoadout(pid, lo) {
@@ -146,16 +153,16 @@ const Profile = (function () {
 		const p = get(pid)
 		const i = p.loadout.indexOf(key)
 		if (i !== -1) {
-			if (p.loadout.length <= 1) return { ok: false, msg: "持ち球を0にはできません" }
+			if (p.loadout.length <= 1) return { ok: false, msg: L(pid, "持ち球を0にはできません", "You need at least one pitch") }
 			p.loadout.splice(i, 1)
 			save(pid)
-			return { ok: true, msg: defOf(pid, key).name + " を外しました" }
+			return { ok: true, msg: Pitches.nameOf(defOf(pid, key), pid) + L(pid, " を外しました", " removed") }
 		}
 		const c = canEquip(pid, key)
 		if (!c.ok) return c
 		p.loadout.push(key)
 		save(pid)
-		return { ok: true, msg: defOf(pid, key).name + " を持ち球に入れました（" + p.loadout.length + "/" + MAX_LOADOUT + "）" }
+		return { ok: true, msg: Pitches.nameOf(defOf(pid, key), pid) + L(pid, " を持ち球に入れました（", " equipped (") + p.loadout.length + "/" + MAX_LOADOUT + L(pid, "）", ")") }
 	}
 	function loadoutDefs(pid) {
 		const p = get(pid)
@@ -174,12 +181,12 @@ const Profile = (function () {
 	}
 	function saveCustom(pid, slot, params) {
 		const p = get(pid)
-		if (!(slot >= 0 && slot < CFG.CUSTOM_SLOTS)) return { ok: false, msg: "スロット番号が不正です" }
+		if (!(slot >= 0 && slot < CFG.CUSTOM_SLOTS)) return { ok: false, msg: L(pid, "スロット番号が不正です", "Invalid slot") }
 		const c = Pitches.sanitizeCustom(params)
-		if (!isOwned(pid, c.base)) return { ok: false, msg: "元にする球種（" + Pitches.get(c.base).name + "）が未解放です" }
+		if (!isOwned(pid, c.base)) return { ok: false, msg: L(pid, "元にする球種（", "Base pitch (") + Pitches.nameOf(Pitches.get(c.base), pid) + L(pid, "）が未解放です", ") is locked") }
 		const isNew = !p.customs[slot]
 		const cost = priceFor(pid, slot, c)
-		if (p.coin < cost) return { ok: false, msg: "コインが足りません（必要 " + cost + " / 所持 " + p.coin + "）" }
+		if (p.coin < cost) return { ok: false, msg: L(pid, "コインが足りません（必要 ", "Not enough coins (need ") + cost + " / " + p.coin + ")" }
 		p.coin -= cost
 		p.customs[slot] = c
 		const key = "custom" + slot
@@ -187,16 +194,16 @@ const Profile = (function () {
 		p.loadout = validLoadout(pid, p.loadout)
 		if (isNew && canEquip(pid, key).ok) p.loadout.push(key)
 		save(pid)
-		return { ok: true, msg: "「" + c.name + "」を" + (isNew ? "作成" : "改造") + "しました！（-" + cost + "コイン）" }
+		return { ok: true, msg: "「" + c.name + "」" + L(pid, isNew ? "を作成しました！" : "を改造しました！", isNew ? " created!" : " upgraded!") + " (-" + cost + L(pid, "コイン)", " coins)") }
 	}
 	function deleteCustom(pid, slot) {
 		const p = get(pid)
-		if (!p.customs[slot]) return { ok: false, msg: "そのスロットは空です" }
+		if (!p.customs[slot]) return { ok: false, msg: L(pid, "そのスロットは空です", "That slot is empty") }
 		const name = p.customs[slot].name
 		p.customs[slot] = null
 		p.loadout = validLoadout(pid, p.loadout)
 		save(pid)
-		return { ok: true, msg: "「" + name + "」を削除しました" }
+		return { ok: true, msg: "「" + name + "」" + L(pid, "を削除しました", " deleted") }
 	}
 
 	// ---------------- 報酬 ----------------
@@ -208,8 +215,52 @@ const Profile = (function () {
 		save(pid)
 		const parts = []
 		if (xp) parts.push("+" + xp + " XP")
-		if (coin) parts.push("+" + coin + " コイン")
+		if (coin) parts.push("+" + coin + L(pid, " コイン", " coins"))
 		U.call("sendFlyingMiddleMessage", [pid, parts.join("  "), 60, 1300])
+	}
+
+	// ---------------- 調子（1〜5） ----------------
+	function condMult(pid, table) {
+		if (!pid) return 1
+		const c = get(pid).cond || 3
+		return CFG.CONDITION[table][c] || 1
+	}
+	function condName(pid) {
+		const c = get(pid).cond || 3
+		return L(pid, CFG.CONDITION.NAMES_JA[c], CFG.CONDITION.NAMES_EN[c])
+	}
+	// 成功/失敗で連続記録と調子を更新
+	function onAttempt(pid, success) {
+		const p = get(pid)
+		if (success) {
+			p.streak++
+			if (p.streak % CFG.CONDITION.UP_STREAK === 0 && p.cond < 5) {
+				p.cond++
+				U.call("sendFlyingMiddleMessage", [pid, L(pid, "調子UP！ ", "Condition UP! ") + condName(pid), 40, 1500])
+			}
+		} else {
+			if (p.streak >= CFG.CONDITION.UP_STREAK * 2 && p.cond > 1) p.cond--
+			p.streak = 0
+		}
+		return p.streak
+	}
+	// ミニゲーム終了時の報酬：スコア × 係数 × 調子倍率。ハイスコア更新ボーナス付き
+	function miniReward(pid, gameId, score, bonusMult) {
+		const p = get(pid)
+		const m = condMult(pid, "REWARD_MULT") * (bonusMult || 1)
+		let coin = Math.round(score * CFG.MINI.REWARD_COIN * m)
+		let xp = Math.round(score * CFG.MINI.REWARD_XP * m)
+		const prev = p.hs[gameId] || 0
+		const best = score > prev
+		if (best) {
+			p.hs[gameId] = score
+			coin += 20
+			xp += 30
+		}
+		p.coin += coin
+		p.xp += xp
+		save(pid)
+		return { coin: coin, xp: xp, best: best, prev: prev, mult: m }
 	}
 	function stats(pid) {
 		return get(pid).stats
@@ -235,6 +286,14 @@ const Profile = (function () {
 		saveCustom: saveCustom,
 		deleteCustom: deleteCustom,
 		reward: reward,
+		condMult: condMult,
+		condName: condName,
+		onAttempt: onAttempt,
+		miniReward: miniReward,
+		setLang: function (pid, lang) {
+			get(pid).lang = lang
+			save(pid)
+		},
 		stats: stats,
 		MAX_PER_DIR: MAX_PER_DIR,
 		MAX_LOADOUT: MAX_LOADOUT,

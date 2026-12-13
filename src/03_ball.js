@@ -171,7 +171,8 @@ const Balls = (function () {
 		const known = typeof Field !== "undefined" ? Field.knownMeshIds() : []
 		const extra = typeof Batting !== "undefined" ? Batting.knownMeshIds() : []
 		const extra2 = typeof Pitching !== "undefined" ? Pitching.knownMeshIds() : []
-		const all = players.concat(known, extra, extra2, aliveIds())
+		const extra3 = typeof Minigames !== "undefined" ? Minigames.knownMeshIds() : []
+		const all = players.concat(known, extra, extra2, extra3, aliveIds())
 		for (let i = 0; i < all.length; i++) keep[all[i]] = true
 		let n = 0
 		for (let i = 0; i < found.length; i++) {

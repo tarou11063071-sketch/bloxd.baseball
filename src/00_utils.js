@@ -177,3 +177,27 @@ const U = (function () {
 		isPlayerOnline: isPlayerOnline,
 	}
 })()
+
+// ---------------- 日本語 / English 切替 ----------------
+// L(pid, "日本語", "English") … プレイヤーの言語設定（Profile.lang）で文言を選ぶ。
+// pid が null のときは CFG.DEFAULT_LANG。
+function BB_lang(pid) {
+	try {
+		if (pid !== null && pid !== undefined && typeof Profile !== "undefined") return Profile.get(pid).lang || CFG.DEFAULT_LANG
+	} catch (e) {}
+	return typeof CFG !== "undefined" ? CFG.DEFAULT_LANG : "ja"
+}
+function L(pid, ja, en) {
+	return BB_lang(pid) === "en" ? en : ja
+}
+// 全員へ、それぞれの言語で
+function L_each(fn) {
+	const ids = U.call("getPlayerIds", [], []) || []
+	for (let i = 0; i < ids.length; i++) {
+		try {
+			fn(ids[i])
+		} catch (e) {
+			U.warn("L_each", e)
+		}
+	}
+}

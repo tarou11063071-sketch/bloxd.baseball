@@ -120,7 +120,9 @@ const api = {
 	getEntitiesInRect: () => Object.keys(entities).map(Number),
 	getPlayerFacingInfo: (id) => {
 		const p = players[id]
-		const cam = [p.pos[0], p.pos[1] + 1.6, p.pos[2]]
+		// gameCamera が fixed なら、視点はそのカメラ位置から（実機と同じ）
+		const gc = clientOpts[id + ".gameCamera"]
+		const cam = gc && gc.mode === "fixed" && Array.isArray(gc.position) ? gc.position.slice() : [p.pos[0], p.pos[1] + 1.6, p.pos[2]]
 		const d = [p.look[0] - cam[0], p.look[1] - cam[1], p.look[2] - cam[2]]
 		const l = Math.hypot(d[0], d[1], d[2])
 		return { camPos: cam, dir: [d[0] / l, d[1] / l, d[2] / l], angleDir: {}, moveHeading: 0 }
@@ -357,7 +359,122 @@ if (before < 1) bad("/clearballs テスト用のボールが飛んでいない")
 ctx.playerCommand("p1", "/clearballs")
 assert(G("Balls.count()") === 0, "/clearballs で全ボール消去（" + before + " → 0）")
 
+// ---------------- ロビー・観戦席・言語 ----------------
+ctx.playerCommand("p2", "/leave")
+ctx.playerCommand("p1", "/leave")
+tick(60)
+const gt0 = G("Field.groundTop()")
+const pads = G("Field.pads()")
+assert(pads.length === 12, "ロビーのパッド 12個（赤/青/観戦/メニュー/言語 + ミニゲーム7）")
+const sp = pads.find((p) => p.id === "stands")
+players.p1.pos = [sp.x, gt0, sp.z]
+tick(30)
+assert(players.p1.pos[1] > gt0 + 3, "観戦パッドに乗ると内野スタンドへ移動（高さ +" + (players.p1.pos[1] - gt0) + "）")
+ctx.playerCommand("p1", "/lang")
+assert(G("BB_lang('p1')") === "en", "/lang で English に切替")
+const hud = JSON.stringify(clientOpts["p1.RightInfoText"])
+assert(hud.includes("Condition") && !hud.includes("調子"), "HUD が英語表示になる")
+ctx.playerCommand("p1", "/lang")
+
+// ---------------- チーム戦 ----------------
+players.p3 = { pos: [0, 21, 0], name: "Saburo", dbId: "db_3", look: [0, 0, 0] }
+ctx.onPlayerJoin("p3")
+tick(20)
+ctx.playerCommand("p1", "/team red")
+ctx.playerCommand("p3", "/team red")
+ctx.playerCommand("p2", "/team blue")
+tick(40)
+assert(G("Game.matchActive()") && G("Game.batter()") === "p1", "赤チームの1番打者が打席へ")
+const od = G("Field.onDeck(1)")
+assert(Math.hypot(players.p3.pos[0] - od[0], players.p3.pos[2] - od[2]) < 0.5, "次の打者はネクストバッターズサークルで待機")
+const battersSeen = new Set()
+for (let n = 0; n < 80; n++) {
+	let live = null
+	for (let i = 0; i < 200 && !(live = G("Pitching.getLive()")); i++) tick()
+	if (!live) break
+	const b = live.batterId
+	battersSeen.add(b)
+	const a = live.traj.arrive
+	players[b].look = n % 2 === 0 ? [a[0], a[1], a[2]] : [a[0] + 3, a[1] + 3, a[2]]
+	while (clock < live.arriveAt + G("Batting.latencyComp('" + b + "')") - 25) tick()
+	ctx.onPlayerClick(b, false)
+	for (let i = 0; i < 200 && (G("Pitching.getLive()") || G("Batting.hasActiveBall()")); i++) tick()
+	if (battersSeen.has("p2") && G("Game.getCount()").score.red > 0) break
+}
+const sc = G("Game.getCount()").score
+assert(sc.red > 0, "得点が入る（赤 " + sc.red + " - " + sc.blue + " 青）")
+assert(battersSeen.has("p3") && battersSeen.has("p2"), "打順が回り、3アウトで攻守交代（打者: " + [...battersSeen].join(",") + "）")
+for (const pid of ["p1", "p2", "p3"]) ctx.playerCommand(pid, "/lobby")
+tick(80)
+assert(!G("Game.matchActive()") && G("Balls.count()") === 0, "全員抜けると試合終了・ボールも残らない")
+
+// ---------------- 7種類のミニゲーム ----------------
+function playMini(id) {
+	const pid = "p1"
+	ctx.onPlayerBoughtShopItem(pid, "bb_menu", "mg_" + id, {}, "")
+	tick(2)
+	let s = G("Minigames.activeOf('p1')")
+	if (!s) return bad("ミニゲーム " + id + " が開始できない")
+	for (let step = 0; step < 6000 && G("Minigames.activeOf('p1')"); step++) {
+		s = G("Minigames.activeOf('p1')")
+		const d = s.data
+		if (s.lane && !s.inFlight && clock >= (s.nextAt || 0) && s.state !== "done") {
+			let tgt = [s.lane.zone.cx, s.lane.zone.cy, s.lane.plateZ]
+			if (id === "target") {
+				const alive = d.panels.filter((p) => p.alive)
+				if (alive.length) tgt = [alive[0].cx, alive[0].cy, s.lane.plateZ]
+			}
+			if (id === "bullpen" && d.target) tgt = d.target
+			players.p1.look = tgt
+			tick()
+			ctx.onPlayerClick(pid, false)
+		} else if (s.g.field) {
+			const live = G("Pitching.getLive()")
+			if (live && !live.swung) {
+				const a = live.traj.arrive
+				players.p1.look = [a[0], a[1], a[2]]
+				if (clock >= live.arriveAt + G("Batting.latencyComp('p1')") - 25) ctx.onPlayerClick(pid, Math.random() < 0.3)
+			}
+		} else if (id === "knock") {
+			if (d.phase === "ball" && d.rec) players.p1.pos = [d.rec.pos[0], gt0, d.rec.pos[2]]
+			if (d.phase === "throw" && clock - d.catchAt > 300) {
+				players.p1.look = G("(function(){ const h = Field.home(); return [h[0] - 30, h[1] + 2, h[2] - 70 - 25 + 22] })()")
+				ctx.onPlayerClick(pid, false)
+			}
+		} else if (id === "steal") {
+			// リードを 2.8m 取ってから、モーションを見て走る
+			if (d.phase === "lead" && !d.ledOff) {
+				const b0 = G("(function(){ const s = Minigames.activeOf('p1'); const h = Field.home(); return s.data.base === 1 ? [h[0] + 38, h[2] - 120] : [h[0] + 38, h[2] - 92.57] })()")
+				players.p1.pos = d.base === 1 ? [b0[0], gt0 + 1, b0[1] + 2.8] : [b0[0] - 2.8, gt0 + 1, b0[1]]
+				G("Minigames.activeOf('p1').data.ledOff = true")
+			}
+			if (d.phase !== "lead") G("Minigames.activeOf('p1').data.ledOff = false")
+			if (d.phase === "run" && clock - d.motionAt > 250) {
+				const nb = G("(function(){ const s = Minigames.activeOf('p1'); const n = s.data.base === 3 ? 1 : s.data.base + 1; const b = n === 2 ? [38, -70 - 22.57] : [10.57, -70 - 22.57]; const h = Field.home(); return [h[0] + b[0], h[1] + 1, h[2] + b[1]] })()")
+				const p = players.p1.pos
+				const dx = nb[0] - p[0], dz = nb[2] - p[2], L2 = Math.hypot(dx, dz)
+				const stepLen = Math.min(L2, 9.1 * 0.05)
+				players.p1.pos = [p[0] + (dx / L2) * stepLen, p[1], p[2] + (dz / L2) * stepLen]
+			}
+		}
+		tick()
+	}
+	const hs = G("Profile.get('p1').hs")[id] || 0
+	return hs
+}
+const coins0 = prof().coin
+const scores = {}
+for (const g of G("Minigames.list()")) scores[g.id] = playMini(g.id)
+console.log("  ミニゲームのスコア: " + JSON.stringify(scores))
+for (const id in scores) if (!(scores[id] > 0)) bad("ミニゲーム " + id + " でスコアが出ない")
+assert(Object.keys(scores).length === 7, "7種類のミニゲームを最後までプレイ（コイン +" + (prof().coin - coins0) + "）")
+assert(G("Profile.get('p1').cond") >= 1, "調子: " + G("Profile.condName('p1')"))
+assert(G("Minigames.hiscore('hrderby')") !== null, "ロビー全体のハイスコアを記録")
+tick(100)
+assert(G("Balls.count()") === 0, "ミニゲーム後もボールは残らない")
+
 // 退出
+ctx.onPlayerLeave("p3")
 ctx.onPlayerLeave("p2")
 ctx.onPlayerLeave("p1")
 tick(100)

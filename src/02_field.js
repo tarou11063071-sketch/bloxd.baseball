@@ -73,23 +73,56 @@ const Field = (function () {
 		const dz = pos[2] - hz()
 		return { r: Math.sqrt(dx * dx + dz * dz), th: U.rad2deg(Math.atan2(dx, dz)) }
 	}
-	function batterStand() {
-		const back = Math.round(CFG.BAT.EYE_BACK)
-		const y = CFG.BAT.STAND_ON_BLOCK ? gt() + 1 : gt()
-		return [hx(), y, hz() - back]
+	// side: +1 = 右打席（捕手から見て左=+X側） / -1 = 左打席
+	function batterStand(side) {
+		return [hx() + (side || 1) * CFG.BAT.BOX_OFFSET_X, gt(), hz()]
+	}
+	// パワプロ視点カメラの位置（打者の少し後ろ・上）
+	function batterCamera(side) {
+		return [hx() + (side || 1) * 0.25, gt() + CFG.BAT.CAM_HEIGHT, hz() - CFG.BAT.CAM_BACK]
+	}
+	// ネクストバッターズサークル（三塁側=+1 / 一塁側=-1）
+	function onDeck(side) {
+		return [hx() + (side || 1) * 12, gt(), hz() - 6]
+	}
+	// 観戦席（三塁側=+1 / 一塁側=-1）の最上段中央
+	function standsSpot(side) {
+		const s = side || 1
+		const along = 8 + F.STANDS_LEN / 2
+		const perp = F.FOUL_W + F.STANDS_ROWS + 0.5
+		const x = s * (along * Math.SQRT1_2 + perp * Math.SQRT1_2)
+		const z = along * Math.SQRT1_2 - perp * Math.SQRT1_2
+		return [origin[0] + Math.round(x) + 0.5, gt() + F.STANDS_ROWS, origin[2] + Math.round(z) + 0.5]
 	}
 	function pitcherStand() {
 		const m = moundTop()
 		return [m[0], m[1], m[2] + 0.3]
 	}
 	function lobbySpot() {
-		return [hx() + 7, gt(), hz() - 7]
+		return [hx(), gt(), hz() + CFG.LOBBY.Z]
+	}
+	// ロビーのパッド（ホーム基準の相対座標、3x3）
+	const PADS = [
+		{ id: "red", dx: -12, dz: -6, block: "PAD_RED" },
+		{ id: "blue", dx: -6, dz: -6, block: "PAD_BLUE" },
+		{ id: "stands", dx: 0, dz: -6, block: "PAD_STANDS" },
+		{ id: "menu", dx: 6, dz: -6, block: "PAD_PRACTICE" },
+		{ id: "lang", dx: 12, dz: -6, block: "BOARD_TEXT" },
+	]
+	function pads() {
+		const out = []
+		const mg = typeof Minigames !== "undefined" ? Minigames.list() : []
+		for (let i = 0; i < PADS.length; i++) out.push(PADS[i])
+		for (let j = 0; j < mg.length; j++) out.push({ id: "mg:" + mg[j].id, dx: -18 + j * 6, dz: 5, block: "PAD_PRACTICE" })
+		return out.map(function (p) {
+			return { id: p.id, block: p.block, x: hx() + p.dx, z: hz() + CFG.LOBBY.Z + p.dz }
+		})
 	}
 	function bbox() {
 		const o = origin
 		return {
-			min: [o[0] - 72, o[1] - 2, o[2] - F.BEHIND_HOME - 2],
-			max: [o[0] + 72, o[1] + F.POLE_H + 30, o[2] + F.FENCE_CENTER + F.SCOREBOARD_BACK + 3],
+			min: [o[0] - 110, o[1] - 2, o[2] - 140],
+			max: [o[0] + 110, o[1] + F.POLE_H + 30, o[2] + F.FENCE_CENTER + F.SCOREBOARD_BACK + 3],
 		}
 	}
 
@@ -175,7 +208,7 @@ const Field = (function () {
 	function buildPlan() {
 		const o = origin
 		const steps = []
-		const XMAX = 70
+		const XMAX = 90
 		const ZMIN = -F.BEHIND_HOME
 		const ZMAX = Math.ceil(F.FENCE_CENTER + 2)
 
@@ -235,19 +268,7 @@ const Field = (function () {
 				block1(o[0] + bases[i][0], o[1], o[2] + bases[i][1], B.BASE)
 				block1(o[0] + bases[i][0], o[1] + 1, o[2] + bases[i][1], "White Concrete Slab")
 			}
-			// バッターボックス（右打席=+X側, 左打席=-X側）の白線
-			const boxes = [
-				[2, 4],
-				[-4, -2],
-			]
-			for (let i = 0; i < boxes.length; i++) {
-				const x1 = o[0] + boxes[i][0],
-					x2 = o[0] + boxes[i][1]
-				rect(x1, o[1], o[2] - 2, x2, o[1], o[2] - 2, B.LINE)
-				rect(x1, o[1], o[2] + 2, x2, o[1], o[2] + 2, B.LINE)
-				rect(x1, o[1], o[2] - 2, x1, o[1], o[2] + 2, B.LINE)
-				rect(x2, o[1], o[2] - 2, x2, o[1], o[2] + 2, B.LINE)
-			}
+			// バッターボックスの白線は実寸（1.22m x 1.83m）のメッシュで描く（setupMeshes）
 			// ネクストバッターズサークル（一塁側・三塁側）
 			for (let s = -1; s <= 1; s += 2) {
 				const cx = s * 12,
@@ -266,7 +287,7 @@ const Field = (function () {
 			const R = F.MOUND_R
 			for (let dx = -R; dx <= R; dx++) {
 				for (let dz = -R; dz <= R; dz++) {
-					if (Math.sqrt(dx * dx + dz * dz) <= R + 0.2) block1(o[0] + dx, o[1] + 1, o[2] + F.MOUND_DIST + dz, B.MOUND)
+					if (Math.sqrt(dx * dx + dz * dz) <= R + 0.2) block1(o[0] + dx, o[1] + 1, o[2] + Math.floor(F.MOUND_DIST + 0.5) + dz, B.MOUND)
 				}
 			}
 		})
@@ -297,13 +318,58 @@ const Field = (function () {
 			}
 		})
 
-		// 6) バックネット、打者の立ち位置（透明ブロック）
+		// 6) バックネット
 		steps.push(function () {
 			const z = o[2] + F.BACKSTOP_Z
 			rect(o[0] - F.BACKSTOP_HALF_W, o[1] + 1, z, o[0] + F.BACKSTOP_HALF_W, o[1] + F.BACKSTOP_H, z, B.BACKSTOP)
-			if (CFG.BAT.STAND_ON_BLOCK) {
-				block1(o[0], o[1] + 1, o[2] - Math.round(CFG.BAT.EYE_BACK), B.BATTER_STAND)
+		})
+
+		// 6b) 内野観戦席（一塁側・三塁側、ファウルグラウンドの外に階段状）
+		for (let side = -1; side <= 1; side += 2) {
+			steps.push(
+				(function (s) {
+					return function () {
+						const ux = s * Math.SQRT1_2,
+							uz = Math.SQRT1_2
+						const nx = s * Math.SQRT1_2,
+							nz = -Math.SQRT1_2
+						const p0 = F.FOUL_W + 1
+						for (let dx = s > 0 ? 0 : -95; dx <= (s > 0 ? 95 : 0); dx++) {
+							for (let dz = -40; dz <= 80; dz++) {
+								const along = dx * ux + dz * uz
+								const perp = dx * nx + dz * nz
+								if (along < 8 || along > 8 + F.STANDS_LEN || perp < p0 || perp >= p0 + F.STANDS_ROWS) continue
+								const row = Math.floor(perp - p0)
+								rect(o[0] + dx, o[1], o[2] + dz, o[0] + dx, o[1] + row + 1, o[2] + dz, row % 2 === 0 ? B.STAND_SEAT : B.STAND_SEAT2)
+								rect(o[0] + dx, o[1] + row + 2, o[2] + dz, o[0] + dx, o[1] + row + 4, o[2] + dz, "Air")
+							}
+						}
+					}
+				})(side),
+			)
+		}
+
+		// 6c) ロビー（バックネット裏）
+		steps.push(function () {
+			const LB = CFG.LOBBY
+			const z1 = o[2] + LB.Z - LB.HALF_D,
+				z2 = o[2] + LB.Z + LB.HALF_D
+			rect(o[0] - LB.HALF_W, o[1] + 1, z1, o[0] + LB.HALF_W, o[1] + F.CLEAR_HEIGHT, z2, "Air")
+			rect(o[0] - LB.HALF_W, o[1], z1, o[0] + LB.HALF_W, o[1], z2, B.LOBBY_FLOOR)
+			// ロビー → 球場への通路（バックネット横）
+			rect(o[0] + F.BACKSTOP_HALF_W + 1, o[1], z2, o[0] + F.BACKSTOP_HALF_W + 3, o[1], o[2] - F.BEHIND_HOME, B.LOBBY_FLOOR)
+			rect(o[0] + F.BACKSTOP_HALF_W + 1, o[1] + 1, z2, o[0] + F.BACKSTOP_HALF_W + 3, o[1] + F.CLEAR_HEIGHT, o[2] - F.BEHIND_HOME, "Air")
+			const ps = pads()
+			for (let i = 0; i < ps.length; i++) {
+				const px = Math.floor(ps[i].x),
+					pz = Math.floor(ps[i].z)
+				rect(px - 1, o[1], pz - 1, px + 1, o[1], pz + 1, B[ps[i].block])
 			}
+		})
+
+		// 6d) 練習ミニゲームの専用エリア
+		steps.push(function () {
+			if (typeof Minigames !== "undefined") Minigames.buildAreas({ rect: rect, block1: block1, origin: o })
 		})
 
 		// 7) スコアボード枠（センター後方）
@@ -404,9 +470,9 @@ const Field = (function () {
 		return id
 	}
 	// 軸に沿った細い棒（a→b）
-	function bar(a, b, t, diffuse, emissive) {
+	function bar(a, b, t, diffuse, emissive, flat) {
 		const w = Math.max(Math.abs(b[0] - a[0]), t)
-		const h = Math.max(Math.abs(b[1] - a[1]), t)
+		const h = flat ? 0.01 : Math.max(Math.abs(b[1] - a[1]), t)
 		const d = Math.max(Math.abs(b[2] - a[2]), t)
 		return mkBox(w, h, d, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], diffuse, emissive)
 	}
@@ -437,10 +503,22 @@ const Field = (function () {
 				bar([z.left, z.bottom + h3 * k, zs[1]], [z.right, z.bottom + h3 * k, zs[1]], T * 0.6, g, ge)
 			}
 		}
-		// ホームベース（五角形 ≒ 長方形 + 45°回転した正方形）
+		// ホームベース（実寸 43.2cm。五角形 ≒ 長方形 + 45°回転した正方形）
 		const g0 = gt()
-		mkBox(CFG.ZONE.WIDTH, 0.05, 0.7, [hx(), g0 + 0.03, hz() + 0.25], [245, 245, 245], [120, 120, 120])
-		const tip = mkBox(0.99, 0.049, 0.99, [hx(), g0 + 0.03, hz() - 0.1], [245, 245, 245], [120, 120, 120])
+		mkBox(0.432, 0.04, 0.216, [hx(), g0 + 0.02, hz() + 0.108], [245, 245, 245], [120, 120, 120])
+		const tip = mkBox(0.305, 0.039, 0.305, [hx(), g0 + 0.02, hz()], [245, 245, 245], [120, 120, 120])
+		// バッターボックス（実寸 1.22m x 1.83m、ホームベースから15cm）の白線
+		for (let s = -1; s <= 1; s += 2) {
+			const xa = hx() + s * 0.366,
+				xb = hx() + s * 1.586
+			const za = hz() - 0.915,
+				zb = hz() + 0.915
+			const LW = [235, 235, 235]
+			bar([xa, g0 + 0.02, za], [xb, g0 + 0.02, za], 0.06, LW, LW, true)
+			bar([xa, g0 + 0.02, zb], [xb, g0 + 0.02, zb], 0.06, LW, LW, true)
+			bar([xa, g0 + 0.02, za], [xa, g0 + 0.02, zb], 0.06, LW, LW, true)
+			bar([xb, g0 + 0.02, za], [xb, g0 + 0.02, zb], 0.06, LW, LW, true)
+		}
 		if (tip !== null) U.call("setEntityRotation", [tip, 0, Math.PI / 4, 0])
 		// 投手板
 		const m = moundTop()
@@ -608,6 +686,10 @@ const Field = (function () {
 		fenceTopY: fenceTopY,
 		polarOf: polarOf,
 		batterStand: batterStand,
+		batterCamera: batterCamera,
+		onDeck: onDeck,
+		standsSpot: standsSpot,
+		pads: pads,
 		pitcherStand: pitcherStand,
 		lobbySpot: lobbySpot,
 		bbox: bbox,
