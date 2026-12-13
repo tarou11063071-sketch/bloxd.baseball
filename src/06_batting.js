@@ -233,9 +233,11 @@ const Batting = (function () {
 		v *= pid ? Profile.abilEff(pid, "power") : h.vMult || 1 // 能力「パワー」
 		let la = 20 + 40 * h.dyn + U.rand(-4, 4)
 		if (h.core) la = U.rand(23, 33)
+		la += pid ? Profile.abilEff(pid, "traj") : 0 // 能力「弾道」
 		la = U.clamp(la, -20, 75)
 		const sign = hand(pid) === "R" ? 1 : -1 // 右打者の引っ張り = レフト(+X)
 		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * -6 * sign + U.rand(-4, 4)
+		if (pid && Profile.hasSkill(pid, "wide") && spray * sign < -5) v *= 1.07 // 特殊能力「広角打法」
 		let tip = false
 		if (q < 0.12 && Math.random() < 0.5) tip = true // ファウルチップ
 		if (tip) {

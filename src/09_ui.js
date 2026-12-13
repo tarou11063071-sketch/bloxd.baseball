@@ -3,7 +3,9 @@
 //   ※ [B] で開くのは「オプション・能力・球種」だけ。試合参加・ミニゲーム・観戦・フリー打撃は
 //      ロビーのエリア/パッドから選ぶ（メニューには出さない）
 //   [オプション]   希望ポジション・守備操作モード(A/B)・NPC難易度(1人プレイ時)・言語
-//   [能力]         ミート/パワー/走力/球速/コントロール/スタミナ に能力ポイントを割り振り
+//   [能力]         投手4・野手6 能力に手持ちポイントを割り振り（初期50・上限100、数値入力）
+//   [特殊能力]     コイン/実績で解放・装備（最大5）
+//   [ショップ]     専用道具（バット/グラブ/スパイク）と消耗アイテム
 //   [変化球ラボ]   元にする球種を選び、変化量/キレ/重さ/揺れ/球速/名前をカスタム → コインで作成/改造
 //   [球種解放]     XP で球種を解放（所持数が増えるほど必要XPが増える）
 //   [持ち球]       試合用の持ち球を編成（1方向2球種・合計12球種まで）
@@ -19,7 +21,9 @@ const UI = (function () {
 		CAT_LAB = "bb_lab",
 		CAT_UNLOCK = "bb_unlock",
 		CAT_LOADOUT = "bb_loadout",
-		CAT_CPU = "bb_cpu"
+		CAT_CPU = "bb_cpu",
+		CAT_SKILL = "bb_skill",
+		CAT_SHOP = "bb_shop"
 
 	// ---------------- 役割とボタン ----------------
 	function buttons(role, pid) {
@@ -98,6 +102,15 @@ const UI = (function () {
 		const v = Math.round((st.h / st.ab) * 1000)
 		return v >= 1000 ? "1.000" : "." + ("00" + v).slice(-3)
 	}
+	// 能力のランク（パワプロ配色で1つずつ色分け。例: ミート D55）
+	function abilLine(lines, pid, head, keys) {
+		lines.push({ str: head, style: { color: "#dddddd" } })
+		for (let i = 0; i < keys.length; i++) {
+			const v = Profile.totalVal(pid, keys[i])
+			lines.push({ str: Profile.abilName(keys[i], pid) + " ", style: { color: "#bbbbbb" } })
+			lines.push({ str: Profile.rankOf(v) + v + (i < keys.length - 1 ? " " : "\n"), style: { color: Profile.rankColor(v), fontWeight: "bold" } })
+		}
+	}
 	function refreshHud(pid) {
 		const c = Game.getCount()
 		const p = Profile.get(pid)
@@ -117,7 +130,9 @@ const UI = (function () {
 		lines.push({ str: L(pid, "打率 ", "AVG ") + avg(st) + "  " + st.h + L(pid, "安打 ", "H ") + st.hr + L(pid, "本塁打", "HR") + "\n", style: { color: "#ffffff" } })
 		lines.push({ str: L(pid, "最長 ", "Longest ") + st.best + "m  " + L(pid, "奪三振 ", "K ") + st.pk + "\n", style: { color: "#cccccc" } })
 		lines.push({ str: L(pid, "調子: ", "Condition: ") + Profile.condName(pid) + L(pid, "  連続成功 ", "  streak ") + p.streak + "\n", style: { color: p.cond >= 4 ? "#ff9f4a" : p.cond <= 2 ? "#7bb8ff" : "#ffffff" } })
-		lines.push({ str: "XP " + p.xp + L(pid, "  コイン ", "  Coins ") + p.coin + "  AP " + p.ap + "\n", style: { color: "#9fd3ff" } })
+		lines.push({ str: "XP " + p.xp + L(pid, "  コイン ", "  Coins ") + p.coin + "  " + p.pts + "pt\n", style: { color: "#9fd3ff" } })
+		abilLine(lines, pid, L(pid, "投 ", "P "), Profile.PITCH_KEYS)
+		abilLine(lines, pid, L(pid, "野 ", "B "), Profile.BAT_KEYS)
 		lines.push({ str: L(pid, "持ち球 ", "Loadout ") + p.loadout.length + "/" + Profile.MAX_LOADOUT + L(pid, "  次の解放 ", "  next unlock ") + Profile.unlockCost(pid) + "XP\n", style: { color: "#9fd3ff" } })
 		if (r === "batter" && Game.matchActive()) {
 			lines.push({ str: L(pid, "タイミング補正 ", "Timing offset ") + Batting.latencyComp(pid) + "ms (/timing ±)", style: { color: "#888888" } })
@@ -303,33 +318,99 @@ const UI = (function () {
 			buyButtonText: "OK",
 			sortPriority: 97,
 		})
-		// ===== 能力（能力ポイントを割り振り） =====
+		// ===== 能力（初期50・上限100。手持ちポイントを自由に割り振り） =====
 		U.call("configureShopCategoryForPlayer", [pid, CAT_ABIL, { customTitle: L(pid, "能力", "Abilities"), sortPriority: 55 }])
-		const desc = {
-			contact: [L(pid, "ミートカーソルが大きくなる", "Bigger contact cursor"), Math.round(Profile.eff("contact", Profile.abil(pid, "contact")) * 100) + "%"],
-			power: [L(pid, "打球が速く・遠くへ飛ぶ", "Harder, longer hits"), "x" + Profile.eff("power", Profile.abil(pid, "power")).toFixed(2)],
-			speed: [L(pid, "盗塁・内野安打・進塁・守備範囲", "Steals, infield hits, extra bases, range"), Profile.eff("speed", Profile.abil(pid, "speed")).toFixed(1) + "m/s"],
-			velo: [L(pid, "投げる球の球速アップ", "Faster pitches"), (Profile.eff("velo", Profile.abil(pid, "velo")) >= 0 ? "+" : "") + Profile.eff("velo", Profile.abil(pid, "velo")) + "km/h"],
-			control: [L(pid, "狙ったコースに投げられる", "Hit your spots"), L(pid, "ブレ", "scatter ") + "x" + Profile.eff("control", Profile.abil(pid, "control")).toFixed(1)],
-			stamina: [L(pid, "長いイニングを投げられる", "Pitch longer"), L(pid, "最大", "max ") + Profile.eff("stamina", Profile.abil(pid, "stamina"))],
+		const fx = function (k) {
+			const e = Profile.abilEff(pid, k)
+			return {
+				velo: [L(pid, "全球種の球速", "Pitch velocity"), (e >= 0 ? "+" : "") + Math.round(e) + "km/h"],
+				control: [L(pid, "狙ったコースに投げられる", "Hit your spots"), L(pid, "ブレ x", "scatter x") + e.toFixed(2)],
+				stamina: [L(pid, "長いイニングを投げられる", "Pitch longer"), L(pid, "最大 ", "max ") + Math.round(e)],
+				breaking: [L(pid, "変化球の変化量", "Pitch break"), "x" + e.toFixed(2)],
+				traj: [L(pid, "打球の角度（高いほどフライ・HR性）", "Launch angle (higher = more fly balls)"), (e >= 0 ? "+" : "") + e.toFixed(1) + "°"],
+				contact: [L(pid, "ミートカーソルの大きさ", "Contact cursor size"), Math.round(e * 100) + "%"],
+				power: [L(pid, "打球初速・飛距離", "Exit velocity / distance"), "x" + e.toFixed(2)],
+				speed: [L(pid, "盗塁成功率・内野安打・進塁・守備範囲", "Steals, infield hits, extra bases, range"), e.toFixed(1) + "m/s"],
+				arm: [L(pid, "送球の強さ（守備範囲に反映）", "Throwing (adds to range)"), "x" + e.toFixed(2)],
+				defense: [L(pid, "守備範囲", "Fielding range"), "x" + e.toFixed(2)],
+			}[k]
 		}
-		item(pid, CAT_ABIL, "ab_info", { image: "Book", customTitle: L(pid, "能力ポイント: ", "Ability points: ") + p.ap + "AP", description: L(pid, "試合の勝敗・活躍で能力ポイント(AP)がもらえます。ランクを1つ上げるのに (今のランク+1) AP。", "Earn ability points (AP) from matches. Raising a rank costs (current rank + 1) AP."), canBuy: false, buyButtonText: "Info", sortPriority: 100 })
+		const st = p.stats
+		const ip = st.ab > 0 ? avg(st) : ".000"
+		item(pid, CAT_ABIL, "ab_info", {
+			image: "Book",
+			customTitle: L(pid, "手持ちポイント: ", "Points: ") + p.pts + "pt",
+			description:
+				L(pid, "各能力に数値を入力して割り振り（初期50・上限100・下げると返却）。試合報酬 1AP = ", "Type a value for each ability (start 50, max 100; lowering refunds). Match reward 1 AP = ") +
+				Profile.PTS_PER_AP +
+				"pt\n" +
+				L(pid, "ランク: S90 A80 B70 C60 D50 E40 F30 G0\n", "Rank: S90 A80 B70 C60 D50 E40 F30 G0\n") +
+				L(pid, "通算: 打率 ", "Career: AVG ") + ip + " " + st.hr + L(pid, "本塁打 ", "HR ") + st.pk + L(pid, "奪三振 ", "K ") + st.w + L(pid, "勝", "W"),
+			canBuy: false,
+			buyButtonText: "Info",
+			sortPriority: 100,
+		})
 		const ks = Profile.ABIL_KEYS
 		for (let i = 0; i < ks.length; i++) {
 			const k = ks[i]
-			const lv = Profile.abil(pid, k)
-			const cost = Profile.raiseCost(pid, k)
+			const v = Profile.val(pid, k)
+			const tv = Profile.totalVal(pid, k)
+			const f = fx(k)
+			const pitch = Profile.PITCH_KEYS.indexOf(k) !== -1
 			item(pid, CAT_ABIL, "ab_" + k, {
-				image: ["Stick", "Iron Bar", "Arrow", "Snowball", "Compass", "Gold Bar"][i],
-				customTitle: Profile.abilName(k, pid) + "  " + Profile.abilLetter(lv) + (lv < 7 ? " → " + Profile.abilLetter(lv + 1) : ""),
-				description: desc[k][0] + "（" + desc[k][1] + "）",
-				canBuy: lv < 7 && p.ap >= cost,
-				buyButtonText: lv >= 7 ? "MAX" : L(pid, "上げる ", "Raise ") + cost + "AP",
+				image: pitch ? ["Snowball", "Compass", "Gold Bar", "Arrow"][i] : ["Arrow", "Stick", "Iron Bar", "Name Tag", "Diamond", "Book"][i - Profile.PITCH_KEYS.length],
+				customTitle: (pitch ? L(pid, "【投】", "[P] ") : L(pid, "【野】", "[B] ") ) + Profile.abilName(k, pid) + "  " + Profile.rankIcon(tv) + Profile.rankOf(tv) + " " + tv + (tv !== v ? "（" + v + "+" + (tv - v) + "）" : ""),
+				description: f[0] + "（" + f[1] + "）\n" + L(pid, "新しい値を入力（0〜100）。残り ", "Enter a new value (0-100). Left: ") + p.pts + "pt",
+				userInput: { type: "number", initialValue: v },
+				buyButtonText: L(pid, "決定", "Set"),
 				sortPriority: 90 - i,
 			})
 		}
-		item(pid, CAT_ABIL, "ab_buy", { image: "Gold Bar", customTitle: L(pid, "能力ポイントを買う", "Buy an ability point"), description: Profile.AP_COIN + L(pid, "コインで1AP", " coins for 1 AP"), canBuy: p.coin >= Profile.AP_COIN, buyButtonText: Profile.AP_COIN + L(pid, "コイン", " coins"), sortPriority: 20 })
-		item(pid, CAT_ABIL, "ab_reset", { image: "Book", customTitle: L(pid, "割り振りをやり直す", "Reset allocation"), description: L(pid, "全能力をFに戻し、使ったAPを全額返却", "All abilities back to F, full AP refund"), buyButtonText: L(pid, "リセット", "Reset"), sortPriority: 10 })
+		item(pid, CAT_ABIL, "ab_buy", { image: "Gold Bar", customTitle: L(pid, "ポイントを買う", "Buy points"), description: Profile.AP_COIN + L(pid, "コインで", " coins for ") + Profile.PTS_PER_AP + "pt", canBuy: p.coin >= Profile.AP_COIN, buyButtonText: Profile.AP_COIN + L(pid, "コイン", " coins"), sortPriority: 20 })
+		item(pid, CAT_ABIL, "ab_reset", { image: "Book", customTitle: L(pid, "振り直し", "Reset allocation"), description: L(pid, "全能力を50に戻し、ポイントを全額返却", "All abilities back to 50, full refund"), buyButtonText: L(pid, "リセット", "Reset"), sortPriority: 10 })
+
+		// ===== 特殊能力 =====
+		U.call("configureShopCategoryForPlayer", [pid, CAT_SKILL, { customTitle: L(pid, "特殊能力", "Special Skills"), sortPriority: 52 }])
+		const SK = Profile.SKILLS
+		for (let i = 0; i < SK.length; i++) {
+			const s = SK[i]
+			const own = Profile.ownsSkill(pid, s.key)
+			const eqd = Profile.hasSkill(pid, s.key)
+			const free = Profile.achMet(pid, s)
+			item(pid, CAT_SKILL, "sk_" + s.key, {
+				image: s.t === "P" ? "Snowball" : "Stick",
+				customTitle: (eqd ? "✅ " : own ? "◻ " : "🔒 ") + (s.t === "P" ? L(pid, "【投】", "[P] ") : L(pid, "【野】", "[B] ")) + Profile.skillName(s, pid),
+				description: L(pid, s.dja, s.den) + (s.ach ? "\n" + Profile.achText(s, pid) : "") + "\n" + L(pid, "装備 ", "Equipped ") + p.skEq.length + "/" + Profile.SKILL_SLOTS,
+				canBuy: own || free || p.coin >= s.price,
+				buyButtonText: own ? (eqd ? L(pid, "外す", "Unequip") : L(pid, "装備", "Equip")) : free ? L(pid, "実績で解放", "Claim") : s.price + L(pid, "コイン", " coins"),
+				sortPriority: 90 - i,
+			})
+		}
+
+		// ===== ショップ（専用道具・消耗アイテム） =====
+		U.call("configureShopCategoryForPlayer", [pid, CAT_SHOP, { customTitle: L(pid, "ショップ", "Shop"), sortPriority: 50 }])
+		const GR = Profile.GEAR
+		const slotJa = { bat: ["バット", "Bat"], glove: ["グラブ", "Glove"], spike: ["スパイク", "Spikes"] }
+		for (let i = 0; i < GR.length; i++) {
+			const g = GR[i]
+			const own = p.gear.indexOf(g.key) !== -1
+			const eqd = p.eq[g.slot] === g.key
+			item(pid, CAT_SHOP, "gear_" + g.key, {
+				image: g.item,
+				customTitle: (eqd ? "✅ " : "") + "[" + L(pid, slotJa[g.slot][0], slotJa[g.slot][1]) + "] " + Profile.gearName(g, pid),
+				description: Profile.gearBonusText(g, pid) + L(pid, "\n装備すると見た目にも反映されます", "\nShown on your character when equipped"),
+				canBuy: own ? !(eqd && g.slot === "bat") : p.coin >= g.price,
+				buyButtonText: own ? (eqd ? (g.slot === "bat" ? L(pid, "装備中", "Equipped") : L(pid, "外す", "Unequip")) : L(pid, "装備", "Equip")) : g.price + L(pid, "コイン", " coins"),
+				sortPriority: 90 - i,
+			})
+		}
+		const IT = Profile.ITEMS
+		for (let i = 0; i < IT.length; i++) {
+			const it = IT[i]
+			const n = p.inv[it.key] || 0
+			item(pid, CAT_SHOP, "buy_" + it.key, { image: it.image, customTitle: L(pid, it.ja, it.en) + L(pid, "（所持 ", " (have ") + n + ")", description: L(pid, it.dja, it.den), canBuy: p.coin >= it.price, buyButtonText: it.price + L(pid, "コイン", " coins"), sortPriority: 60 - i * 2 })
+			item(pid, CAT_SHOP, "use_" + it.key, { image: it.image, customTitle: L(pid, "使う: ", "Use: ") + L(pid, it.ja, it.en), description: L(pid, it.dja, it.den), canBuy: n > 0, buyButtonText: L(pid, "使う", "Use"), sortPriority: 59 - i * 2 })
+		}
 	}
 
 	function buildShop(pid) {
@@ -496,7 +577,13 @@ const UI = (function () {
 		} else if (cat === CAT_ABIL) {
 			if (key === "ab_buy") result(pid, Profile.buyAp(pid))
 			else if (key === "ab_reset") result(pid, Profile.resetAbil(pid))
-			else if (key.indexOf("ab_") === 0) result(pid, Profile.raiseAbil(pid, key.slice(3)))
+			else if (key.indexOf("ab_") === 0) result(pid, Profile.setVal(pid, key.slice(3), num(val)))
+		} else if (cat === CAT_SKILL && key.indexOf("sk_") === 0) {
+			result(pid, Profile.unlockSkill(pid, key.slice(3)))
+		} else if (cat === CAT_SHOP) {
+			if (key.indexOf("gear_") === 0) result(pid, Profile.buyGear(pid, key.slice(5)))
+			else if (key.indexOf("buy_") === 0) result(pid, Profile.buyItem(pid, key.slice(4)))
+			else if (key.indexOf("use_") === 0) result(pid, Profile.useItem(pid, key.slice(4)))
 		}
 		if (cat === CAT_LAB) {
 			if (key === "lab_slot") {

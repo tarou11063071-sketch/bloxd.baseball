@@ -69,7 +69,11 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 - 試合の流れ: `Match.tick` が `nextBatter()`（人間=Batting.enter / NPC=メッシュ＋`planNpcSwing`）→ 投球は `Pitching`（`Game.atBat()` で許可）→
   結果は `Game.onPitchResult/onBattedResult` → `live.match`/`s.match` なら `Match` へ。打席番号 `paId` が一致しない結果は無視。
   人間の守備は `Batting.judgeLanding` が `Match.fielderMod` で野手補正、着地時 `Match.filterLanding` が保留(null)→ `Batting.finishFor` で確定。
-- 能力は `Profile.eff(key, lv)`（lv 0=G … 7=S、F=2 が基準値1.0）。NPC は難易度1〜4 → lv 1/3/5/7。
+- 能力は 0〜100（初期50・上限100、投手: 球速/コントロール/スタミナ/変化球、野手: 弾道/ミート/パワー/走力/肩力/守備力）。
+  内部では lv=(値-30)/10 に換算して `Profile.eff(key, lv)`（50→lv2 が基準値1.0）。実効値は `Profile.abilEff`（道具の値加算＋特殊能力込み）。
+  ランク S90 A80 B70 C60 D50 E40 F30 G0（`Profile.rankOf/rankColor`）。NPC は難易度1〜4 → lv 1/3/5/7。1AP=5pt。
+- 特殊能力 `Profile.SKILLS`（コイン or 実績で解放、最大5個装備）、専用道具 `Profile.GEAR`（バット=スロット0のクラブ、グラブ=スロット48、スパイク=50）、
+  消耗アイテム `Profile.ITEMS`。[B] の「能力」「特殊能力」「ショップ」カテゴリ。
 - 文言はすべて `L(pid, "日本語", "English")`。全員向けは `L_each(fn)`。言語は Profile.lang（/lang・[J]・ロビーの白パッド）。
 - 調子(1〜5)は連続成功で上がり、報酬倍率・打球初速・制球に影響（`CFG.CONDITION`）。
 - 原点 `origin` = ホームベース位置の **地面ブロック**。ホーム→センターが **+Z**、捕手から見て左(三塁/レフト)が **+X**。

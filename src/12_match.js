@@ -95,7 +95,7 @@ const Match = (function () {
 		return m.pid ? Profile.abil(m.pid, key) : SKILL_LV[m.skill] || 3
 	}
 	function abilEffM(m, key) {
-		return Profile.eff(key, abilLv(m, key))
+		return m.pid ? Profile.abilEff(m.pid, key) : Profile.eff(key, abilLv(m, key))
 	}
 	function stMax(m) {
 		return abilEffM(m, "stamina")
@@ -588,7 +588,9 @@ const Match = (function () {
 	function adjustPitch(def) {
 		const pm = memberAt(teams[fk()], "P")
 		const mo = pitchMods()
-		return Pitches.adjust(def, abilEffM(pm, "velo") + mo.speed, mo.brk)
+		let brk = mo.brk * abilEffM(pm, "breaking")
+		if (pm.pid && Profile.hasSkill(pm.pid, "k") && strikes === 2) brk *= 1.12 // 奪三振
+		return Pitches.adjust(def, abilEffM(pm, "velo") + mo.speed, brk)
 	}
 	function cpuPitchDef() {
 		const pm = memberAt(teams[fk()], "P")
@@ -771,7 +773,8 @@ const Match = (function () {
 	function onRelease(live) {
 		if (!active() || live.paId !== paSeq || !cur) return
 		const pm = memberAt(teams[fk()], "P")
-		pm.stamina = Math.max(0, pm.stamina - MC.STAMINA_PER_PITCH * (0.75 + (live.traj.kmh - 100) / 160))
+		const iron = pm.pid && Profile.hasSkill(pm.pid, "iron") ? 0.8 : 1 // 鉄腕
+		pm.stamina = Math.max(0, pm.stamina - MC.STAMINA_PER_PITCH * iron * (0.75 + (live.traj.kmh - 100) / 160))
 		if (pm.pid && pm.stamina / stMax(pm) < MC.STAMINA_LOW && !pm.warned) {
 			pm.warned = true
 			U.call("sendMessage", [pm.pid, L(pm.pid, "😓 スタミナ低下！ 球速・コントロール・変化量が落ちています", "😓 You're getting tired! Velocity, control and break are dropping"), { color: "#ff9f4a" }])
@@ -843,6 +846,7 @@ const Match = (function () {
 			delete stealIntent[r.m.pid]
 			let p = MC.STEAL_BASE + (abilLv(r.m, "speed") - 2) * 0.06 - (abilLv(c, "control") - 3) * 0.02 - (live.traj.kmh - 135) / 300 + (outcome === "ball" ? 0.04 : 0)
 			if (i === 1) p -= 0.08
+			if (r.m.pid && Profile.hasSkill(r.m.pid, "steal")) p += 0.12 // 盗塁◎
 			p = U.clamp(p, 0.15, 0.92)
 			bases[i] = null
 			if (Math.random() < p) {
@@ -1115,11 +1119,31 @@ const Match = (function () {
 		const m = memberAt(teams[fk()], f.pos)
 		if (!m) return { skip: false, mult: 1 }
 		if (m.pid !== null && online(m.pid)) {
-			const mult = Profile.abilEff(m.pid, "speed") / 7.1
+			// 走力 × 守備力 × 肩力（道具・特殊能力込み）
+			const mult = (Profile.abilEff(m.pid, "speed") / 7.1) * Profile.abilEff(m.pid, "defense") * Profile.abilEff(m.pid, "arm")
 			if (m.pos !== "P" && Profile.get(m.pid).fmode === "B") return { skip: true, mult: mult, pid: m.pid, mode: "B" }
 			return { skip: false, mult: mult, pid: m.pid, mode: "A" }
 		}
 		return { skip: false, mult: 0.8 + 0.1 * m.skill }
+	}
+	// 得点圏に走者がいるか（チャンス◎）
+	function chance() {
+		return !!(active() && bases && (bases[1] || bases[2]))
+	}
+	// 打者 pid が「威圧感」持ちの投手と対戦中か
+	function intimidated(pid) {
+		if (!active() || !teams || !cur || cur.pid !== pid) return false
+		const pm = memberAt(teams[fk()], "P")
+		return !!(pm && pm.pid && Profile.hasSkill(pm.pid, "intim"))
+	}
+	// スタミナ回復ドリンク：登板中の投手なら全回復
+	function restoreStamina(pid) {
+		if (!active() || !teams) return false
+		const pm = memberAt(teams[fk()], "P")
+		if (!pm || pm.pid !== pid) return false
+		pm.stamina = stMax(pm)
+		pm.warned = false
+		return true
 	}
 	function modeBFielders() {
 		const F = teams[fk()]
@@ -1405,7 +1429,7 @@ const Match = (function () {
 	function abilStr(m, keys, pid) {
 		return keys
 			.map(function (k) {
-				return Profile.abilName(k, pid) + Profile.abilLetter(abilLv(m, k))
+				return Profile.abilName(k, pid) + Profile.rankOf(m.pid ? Profile.totalVal(m.pid, k) : abilLv(m, k) * 10 + 30)
 			})
 			.join(" ")
 	}
@@ -1476,6 +1500,9 @@ const Match = (function () {
 		onPitchResult: onPitchResult,
 		onBattedResult: onBattedResult,
 		fielderMod: fielderMod,
+		chance: chance,
+		intimidated: intimidated,
+		restoreStamina: restoreStamina,
 		filterLanding: filterLanding,
 		flightCheck: flightCheck,
 		onFielderClick: onFielderClick,

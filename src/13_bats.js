@@ -43,7 +43,7 @@ const Bats = (function () {
 	// ---------------- プレイヤー ----------------
 	function givePlayer(pid, side) {
 		if (!(pid in saved)) saved[pid] = U.call("getItemSlot", [pid, C.SLOT], null)
-		U.call("setItemSlot", [pid, C.SLOT, C.ITEM, null, {}, true])
+		U.call("setItemSlot", [pid, C.SLOT, Profile.batItem(pid), null, {}, true]) // 装備中の専用バット
 		U.call("setSelectedInventorySlotI", [pid, C.SLOT])
 		animate(pid, stanceAnim(side || 1))
 	}

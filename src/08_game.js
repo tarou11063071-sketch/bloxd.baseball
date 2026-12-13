@@ -59,7 +59,7 @@ const Game = (function () {
 	// 投球の補正：能力(球速)＋試合中はスタミナ
 	function adjustPitch(def, pitcherId) {
 		if (Match.active()) return Match.adjustPitch(def)
-		return pitcherId ? Pitches.adjust(def, Profile.abilEff(pitcherId, "velo"), 1) : def
+		return pitcherId ? Pitches.adjust(def, Profile.abilEff(pitcherId, "velo"), Profile.abilEff(pitcherId, "breaking")) : def
 	}
 	function queueOf() {
 		return queue.slice()
@@ -444,6 +444,7 @@ const Game = (function () {
 	// ---------------- 参加/退出 ----------------
 	function onJoin(pid) {
 		Profile.load(pid)
+		Profile.applyLook(pid) // 装備中のグラブ・スパイクを見た目に反映
 		UI.setRole(pid, "none")
 		if (CFG.TELEPORT_ON_JOIN && Field.state() === "built")
 			U.after(500, function () {
