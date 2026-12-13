@@ -1,0 +1,426 @@
+// =====================================================================
+// 06_batting.js — 打撃システム（パワプロ風視点・3Dミートカーソル）
+//  - 打席に入るとホームベース後方・少し高い位置からの打者視点に固定
+//  - 視点(マウス)を動かすと、ゾーン面上の 3D ミートカーソルが追従
+//  - 左クリック=ミート打ち / 右クリック=強振(カーソル小・飛距離UP) / Space=スイング
+//  - タイミング: 早い=引っ張り / ジャスト=センター / 遅い=流し
+//  - カーソル位置: 芯=ホームラン級, カーソルがボールより上=ゴロ, 下=フライ
+// =====================================================================
+
+const Batting = (function () {
+	const C = CFG.BAT
+	let batter = null
+	let cursorIds = [] // [outer x4, inner x4, core]
+	let cursor = null // {x, y, z}
+	let lastCursorSig = ""
+	let lastSwingAt = 0
+	let active = null // 打球
+	let camFor = null // 中継カメラを使っているプレイヤー
+	const hands = {} // pid -> "R" | "L"
+	const timingOffset = {} // pid -> ms
+
+	function hasActiveBall() {
+		return active !== null
+	}
+	function latencyComp(pid) {
+		return C.LATENCY_COMP_MS + (pid && timingOffset[pid] ? timingOffset[pid] : 0)
+	}
+	function adjustTiming(pid, delta) {
+		timingOffset[pid] = U.clamp((timingOffset[pid] || 0) + delta, -200, 300)
+		return latencyComp(pid)
+	}
+	function hand(pid) {
+		return hands[pid] || "R"
+	}
+	function toggleHand(pid) {
+		hands[pid] = hand(pid) === "R" ? "L" : "R"
+		return hands[pid]
+	}
+
+	// ---------------- カーソル ----------------
+	function mk(w, h, d, col) {
+		const id = U.call("attemptCreateMeshEntity", ["Box", { width: w, height: h, depth: d, diffuseColor: col, emissiveColor: col, meshOffset: [0, 0, 0], hideDist: 60 }, ""], null)
+		return id === undefined ? null : id
+	}
+	function createCursor() {
+		deleteCursor()
+		const T = 0.025
+		const W = C.CURSOR_W,
+			H = C.CURSOR_H
+		const k = C.POWER_CURSOR_SCALE
+		const Y = [255, 225, 40],
+			O = [255, 120, 30]
+		cursorIds = [mk(W, T, T, Y), mk(W, T, T, Y), mk(T, H, T, Y), mk(T, H, T, Y), mk(W * k, T * 0.7, T, O), mk(W * k, T * 0.7, T, O), mk(T * 0.7, H * k, T, O), mk(T * 0.7, H * k, T, O), mk(0.07, 0.07, 0.03, [255, 60, 60])]
+		lastCursorSig = ""
+	}
+	function deleteCursor() {
+		for (let i = 0; i < cursorIds.length; i++) if (cursorIds[i] !== null) U.call("deleteEntity", [cursorIds[i]])
+		cursorIds = []
+		cursor = null
+	}
+	function placeCursor(x, y, z) {
+		cursor = { x: x, y: y, z: z }
+		const sig = Math.round(x * 200) + "," + Math.round(y * 200)
+		if (sig === lastCursorSig) return
+		lastCursorSig = sig
+		const W = C.CURSOR_W / 2,
+			H = C.CURSOR_H / 2
+		const k = C.POWER_CURSOR_SCALE
+		const off = [
+			[0, H],
+			[0, -H],
+			[-W, 0],
+			[W, 0],
+			[0, H * k],
+			[0, -H * k],
+			[-W * k, 0],
+			[W * k, 0],
+			[0, 0],
+		]
+		for (let i = 0; i < cursorIds.length; i++) {
+			if (cursorIds[i] === null) continue
+			try {
+				api.setPosition(cursorIds[i], x + off[i][0], y + off[i][1] + CFG.MESH_Y_OFFSET, z - 0.02)
+			} catch (e) {
+				U.warn("cursor", e)
+			}
+		}
+	}
+	function updateCursor() {
+		if (batter === null || !Field.isReady()) return
+		const f = U.call("getPlayerFacingInfo", [batter], null)
+		if (!f || !f.camPos || !f.dir) return
+		const z = Field.zone()
+		if (f.dir[2] < 0.05) return // 投手の方を向いていない
+		const s = (z.z - f.camPos[2]) / f.dir[2]
+		const m = 0.35
+		const x = U.clamp(f.camPos[0] + f.dir[0] * s, z.left - m, z.right + m)
+		const y = U.clamp(f.camPos[1] + f.dir[1] * s, z.bottom - m, z.top + m)
+		placeCursor(x, y, z.z)
+	}
+
+	// ---------------- 打席の出入り ----------------
+	function enter(pid) {
+		batter = pid
+		const s = Field.batterStand()
+		U.call("setPosition", [pid, s[0], s[1], s[2]])
+		U.call("setClientOptions", [pid, { speedMultiplier: 0, jumpAmount: 0, canChange: false, crosshairText: "" }])
+		// ゾーン中央を見下ろす向き
+		const z = Field.zone()
+		U.call("setCameraDirection", [pid, [0, z.cy - (s[1] + 1.6), z.z - s[2]]])
+		createCursor()
+		updateCursor()
+	}
+	function exit(pid) {
+		if (batter !== pid) return
+		batter = null
+		deleteCursor()
+		resetCamera(pid)
+		U.call("setClientOptionToDefault", [pid, "speedMultiplier"])
+		U.call("setClientOptionToDefault", [pid, "jumpAmount"])
+		U.call("setClientOptionToDefault", [pid, "canChange"])
+		U.call("setClientOption", [pid, "crosshairText", ""])
+	}
+	function enforceStand() {
+		if (batter === null) return
+		const p = U.call("getPosition", [batter], null)
+		const s = Field.batterStand()
+		if (p && U.dist(p, s) > 0.6) U.call("setPosition", [batter, s[0], s[1], s[2]])
+	}
+
+	// ---------------- スイング ----------------
+	function swing(pid, power) {
+		if (pid !== batter) return
+		const t = U.now()
+		if (t - lastSwingAt < 350) return
+		lastSwingAt = t
+		const S = CFG.SOUNDS.SWING
+		U.call("playSound", [pid, S[0], S[1], power ? S[2] * 0.85 : S[2]])
+		const live = Pitching.getLive()
+		if (!live || live.swung || live.resolved || live.batterId !== pid) return
+		live.swung = true
+		if (!cursor) updateCursor()
+		const e = t - latencyComp(pid) - live.arriveAt // + 遅い / - 早い
+		const timingText = e < -C.JUST_MS ? (e < -C.HIT_WINDOW_MS ? "早すぎ！" : "早い") : e > C.JUST_MS ? (e > C.HIT_WINDOW_MS ? "遅すぎ！" : "遅い") : "ジャスト！"
+		if (e < -C.EARLY_WHIFF_MS || Math.abs(e) > C.HIT_WINDOW_MS || !cursor) {
+			U.flash(pid, "middleTextUpper", "空振り！", 900)
+			U.flash(pid, "middleTextLower", "タイミング: " + timingText, 1100)
+			return
+		}
+		const a = live.traj.arrive
+		const k = power ? C.POWER_CURSOR_SCALE : 1
+		const hw = (C.CURSOR_W / 2) * k + CFG.BALL.SIZE * 0.3
+		const hh = (C.CURSOR_H / 2) * k + CFG.BALL.SIZE * 0.3
+		const dxn = (a[0] - cursor.x) / hw
+		const dyn = (a[1] - cursor.y) / hh // + = ボールがカーソルより上（カーソルが下）→ フライ
+		if (Math.abs(dxn) > 1 || Math.abs(dyn) > 1) {
+			U.flash(pid, "middleTextUpper", "空振り！", 900)
+			U.flash(pid, "middleTextLower", "カーソルがボールから外れています（" + timingText + "）", 1100)
+			return
+		}
+		const r = Math.sqrt(dxn * dxn + dyn * dyn)
+		const core = r <= C.CORE_R && Math.abs(e) <= C.JUST_MS * 1.5
+		launch(Pitching.takeLive(), { e: e, dxn: dxn, dyn: dyn, r: r, core: core, power: power, timingText: timingText })
+	}
+
+	// ---------------- 打球 ----------------
+	function launch(live, h) {
+		if (!live) return
+		const rec = live.rec
+		const pid = live.batterId
+		const def = live.def
+		Balls.setPhase(rec, "batted")
+		// 当たった位置（早いほど前でとらえる）
+		const a = live.traj.arrive.slice()
+		const ballSpeed = live.traj.dist / live.traj.T
+		if (h.e < 0) a[2] += Math.min(1.2, (-h.e / 1000) * ballSpeed)
+		const q = 1 - Math.pow(U.clamp(h.r / 1.3, 0, 1), 1.5) // 芯からのズレ → 当たりの質
+		const timingQ = 1 - U.clamp((Math.abs(h.e) - C.JUST_MS) / (C.HIT_WINDOW_MS - C.JUST_MS), 0, 1)
+		let v = (C.EXIT_MIN + C.EXIT_RANGE * q) * (0.8 + 0.2 * timingQ)
+		v *= 0.9 + 0.1 * (live.traj.kmh / 145)
+		if (h.power) v *= C.POWER_BONUS
+		if (h.core) v *= C.CORE_BONUS
+		if (def.weight) v *= 1 - def.weight * 0.025 // 重い球は飛ばない
+		let la = 20 + 40 * h.dyn + U.rand(-4, 4)
+		if (h.core) la = U.rand(23, 33)
+		la = U.clamp(la, -20, 75)
+		const sign = hand(pid) === "R" ? 1 : -1 // 右打者の引っ張り = レフト(+X)
+		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * -6 * sign + U.rand(-4, 4)
+		let tip = false
+		if (q < 0.12 && Math.random() < 0.5) tip = true // ファウルチップ
+		if (tip) {
+			spray = 180 + U.rand(-25, 25)
+			la = U.rand(5, 40)
+			v *= 0.5
+		}
+		const lr = U.deg2rad(la),
+			sr = U.deg2rad(spray)
+		const vh = v * Math.cos(lr)
+		const vel = [vh * Math.sin(sr), v * Math.sin(lr), vh * Math.cos(sr)]
+		active = {
+			rec: rec,
+			pid: pid,
+			pitcherId: live.pitcherId,
+			def: def,
+			kmh: live.traj.kmh,
+			vel: vel,
+			v: v,
+			launch: la,
+			spray: spray,
+			core: h.core,
+			launchAt: U.now(),
+			landed: false,
+			passedFence: false,
+			result: null,
+			bounces: 0,
+			killAt: 0,
+		}
+		Balls.move(rec, a)
+		rec.update = battedUpdate
+		rec.onDestroy.push(function () {
+			if (active && active.rec === rec) {
+				const pidCam = camFor
+				active = null
+				if (pidCam) resetCamera(pidCam)
+			}
+		})
+		// 打球音（カキーン）
+		const HS = CFG.SOUNDS.HIT,
+			HR = CFG.SOUNDS.HIT_RING
+		const pos = { playerIdOrPos: a, maxHearDist: 80, refDistance: 12 }
+		U.call("broadcastSound", [HS[0], HS[1], HS[2] * (h.core ? 1.1 : 1), pos])
+		if (q > 0.45) U.call("broadcastSound", [HR[0], HR[1] * q, HR[2], pos])
+		if (h.core) U.call("shakePlayerCamera", [pid, 0.25, 180])
+		U.flash(pid, "middleTextLower", (h.core ? "芯でとらえた！ " : "") + "タイミング: " + h.timingText + (h.power ? "（強振）" : ""), 1400)
+		if (C.HIT_CAMERA && v >= C.HIT_CAMERA_MIN_SPEED && la > 5 && !tip) startCamera(pid, rec.id)
+		if (tip) finish({ kind: "foul", label: "ファウルチップ" })
+	}
+
+	function startCamera(pid, ballId) {
+		const hm = Field.home()
+		U.call("setClientOption", [pid, "gameCamera", { mode: "fixed", position: [hm[0], hm[1] + 7, hm[2] - 8], lookAt: ballId, blendInMs: 200 }])
+		camFor = pid
+	}
+	function resetCamera(pid) {
+		if (camFor !== pid) return
+		camFor = null
+		U.call("setClientOption", [pid, "gameCamera", { mode: "default", blendInMs: 250 }])
+	}
+
+	function battedUpdate(rec, t, dt) {
+		const s = active
+		if (!s || s.rec !== rec) return
+		const sec = Math.min(dt, 100) / 1000
+		const g = C.GRAVITY
+		s.vel[1] -= g * sec
+		const p = U.add(rec.pos, U.mul(s.vel, sec))
+		const gt = Field.groundTop()
+		const r = CFG.BALL.SIZE / 2
+		const pol = Field.polarOf(p)
+		// フェンス
+		if (!s.passedFence && Math.abs(pol.th) <= 45.4 && pol.r >= Field.fenceDist(pol.th) - 0.3) {
+			if (p[1] > Field.fenceTopY() + 0.1) {
+				s.passedFence = true
+				if (!s.result) homeRun(p, s)
+			} else {
+				if (!s.landed) {
+					s.landed = true
+					finish({ kind: "double", label: "フェンス直撃！ツーベース！", bases: 2, distM: Math.round(pol.r * CFG.METERS_PER_BLOCK) })
+				}
+				// フェンスで跳ね返る
+				s.vel[0] *= -0.3
+				s.vel[2] *= -0.3
+				p[0] = rec.pos[0]
+				p[2] = rec.pos[2]
+			}
+		}
+		// 地面
+		if (p[1] <= gt + r && !s.passedFence) {
+			p[1] = gt + r
+			if (!s.landed) {
+				s.landed = true
+				finish(judgeLanding(p, s, t))
+			}
+			s.bounces++
+			s.vel[1] = Math.abs(s.vel[1]) * 0.4
+			s.vel[0] *= 0.7
+			s.vel[2] *= 0.7
+			if (s.bounces >= 3 || U.len(s.vel) < 2) {
+				if (!s.killAt) s.killAt = t + 250
+			}
+		}
+		// バックネットより後ろ / 場外へ落下
+		if (p[2] < Field.home()[2] + CFG.FIELD.BACKSTOP_Z || p[1] < gt - 6) {
+			if (!s.result) finish({ kind: "foul", label: "ファウル" })
+			Balls.destroy(rec, "out")
+			return
+		}
+		Balls.move(rec, p)
+		Balls.trail(rec, s.passedFence ? [255, 215, 0] : [255, 255, 255], 4, 0.35)
+		// 結果が出たらテンポよく片付ける
+		if (s.result && !s.killAt) s.killAt = s.result.kind === "hr" ? t + 2200 : t + 1000
+		if (s.killAt && t >= s.killAt) Balls.destroy(rec, s.result && s.result.kind === "hr" ? "homerun" : "landed")
+	}
+
+	// 着弾点から簡易守備判定
+	function fielderPos(f) {
+		const a = U.deg2rad(f.angle)
+		return [f.dist * Math.sin(a), f.dist * Math.cos(a)]
+	}
+	function judgeLanding(p, s, t) {
+		const pol = Field.polarOf(p)
+		const distM = Math.round(pol.r * CFG.METERS_PER_BLOCK)
+		if (Math.abs(pol.th) > 45) return { kind: "foul", label: "ファウル", distM: distM }
+		const v = s.v
+		const fs = CFG.FIELDERS
+		if (s.launch < 10) {
+			// ゴロ：打球の進路に内野手がいればアウト
+			if (v < 17 && Math.random() < 0.8) return { kind: "out", label: "ボテボテのゴロ…アウト", distM: distM }
+			const reach = CFG.GROUNDER_REACH[0] + CFG.GROUNDER_REACH[1] / Math.max(10, v)
+			let best = null
+			for (let i = 0; i < fs.length; i++) {
+				if (!fs[i].infield) continue
+				const d = Math.abs(s.spray - fs[i].angle)
+				if (d > 60) continue
+				const lateral = fs[i].dist * Math.sin(U.deg2rad(d))
+				if (lateral <= reach && (!best || lateral < best.l)) best = { f: fs[i], l: lateral }
+			}
+			if (best) return { kind: "out", label: best.f.name + "ゴロ アウト", distM: distM }
+			if (v > 40 && Math.abs(s.spray) > 37) return { kind: "double", label: "線際を破るツーベース！", bases: 2, distM: distM }
+			return { kind: "single", label: "ゴロで抜けた！ヒット！", bases: 1, distM: distM }
+		}
+		// フライ・ライナー：落下点に間に合う野手がいればアウト
+		const hang = (t - s.launchAt) / 1000
+		const lx = p[0] - Field.home()[0],
+			lz = p[2] - Field.home()[2]
+		let best = null
+		for (let i = 0; i < fs.length; i++) {
+			const fp = fielderPos(fs[i])
+			const d = Math.sqrt((fp[0] - lx) * (fp[0] - lx) + (fp[1] - lz) * (fp[1] - lz))
+			const margin = d - (CFG.FIELDER_REACH + CFG.FIELDER_SPEED * Math.max(0, hang - CFG.FIELDER_REACT))
+			if (!best || margin < best.m) best = { f: fs[i], m: margin }
+		}
+		if (best && best.m <= 0) {
+			const kind = s.launch > 50 ? "ポップフライ" : s.launch > 22 ? "フライ" : "ライナー"
+			return { kind: "out", label: best.f.name + "への" + kind + " アウト", distM: distM }
+		}
+		if (pol.r < 45) return { kind: "single", label: "ポテンヒット！", bases: 1, distM: distM }
+		if (pol.r > 82 && Math.abs(pol.th) > 15) return { kind: "triple", label: "スリーベースヒット！！", bases: 3, distM: distM }
+		if (pol.r >= 68 || (best && best.m > 9)) return { kind: "double", label: "ツーベースヒット！", bases: 2, distM: distM }
+		return { kind: "single", label: "クリーンヒット！", bases: 1, distM: distM }
+	}
+
+	function homeRun(p, s) {
+		// 着地点を放物線から予測して飛距離を出す
+		const g = C.GRAVITY
+		const gt = Field.groundTop()
+		const vy = s.vel[1],
+			dy = p[1] - gt
+		const tt = (vy + Math.sqrt(vy * vy + 2 * g * Math.max(0, dy))) / g
+		const vh = Math.sqrt(s.vel[0] * s.vel[0] + s.vel[2] * s.vel[2])
+		const total = Field.polarOf(p).r + vh * tt
+		const distM = Math.round(total * CFG.METERS_PER_BLOCK)
+		const nearPole = Math.abs(Field.polarOf(p).th) > 43
+		finish({ kind: "hr", label: nearPole ? "ポール際！ホームラン！！" : "ホームラン！！", bases: 4, distM: distM })
+		celebrate(p, s.pid, distM)
+	}
+
+	// 花火＋飛距離表示＋爽快SE
+	function celebrate(p, pid, distM) {
+		const colors = ["red", "yellow", "lightBlue", "lime", "magenta", "orange", "white", "pink"]
+		const hm = Field.home()
+		const fz = Field.fenceDist(0)
+		function burst(pos) {
+			const c = U.pick(colors)
+			U.call("playParticleEffect", [{ presetId: c + "FirecrackerLarge", pos1: pos, pos2: [pos[0] + 1, pos[1] + 1, pos[2] + 1] }])
+		}
+		const spots = [p, [hm[0] - 30, hm[1] + 22, hm[2] + fz * 0.7], [hm[0] + 30, hm[1] + 22, hm[2] + fz * 0.7], [hm[0], hm[1] + 28, hm[2] + fz * 0.9], [hm[0] - 12, hm[1] + 16, hm[2] + 25], [hm[0] + 12, hm[1] + 16, hm[2] + 25]]
+		for (let i = 0; i < 9; i++) {
+			const sp = spots[i % spots.length]
+			U.after(i * 180, function () {
+				burst([sp[0] + U.rand(-4, 4), sp[1] + U.rand(0, 6), sp[2] + U.rand(-4, 4)])
+				const FW = CFG.SOUNDS.FIREWORK
+				U.call("broadcastSound", [FW[0], FW[1], U.rand(0.9, 1.2), { playerIdOrPos: hm, maxHearDist: 150, refDistance: 40 }])
+			})
+		}
+		const S = CFG.SOUNDS
+		U.call("broadcastSound", [S.CHEER[0], S.CHEER[1], S.CHEER[2]])
+		U.call("broadcastSound", [S.FANFARE[0], S.FANFARE[1], S.FANFARE[2]])
+		U.call("playSound", [pid, S.LEVELUP[0], S.LEVELUP[1], S.LEVELUP[2]])
+		U.call("shakePlayerCamera", [pid, 0.35, 400])
+		U.call("sendFlyingMiddleMessage", [pid, "飛距離 " + distM + "m", 30, 2200])
+	}
+
+	function finish(res) {
+		const s = active
+		if (!s || s.result) return
+		s.result = res
+		Game.onBattedResult(s, res)
+	}
+
+	function tick() {
+		if (batter === null) return
+		enforceStand()
+		updateCursor()
+	}
+
+	return {
+		tick: tick,
+		enter: enter,
+		exit: exit,
+		swing: swing,
+		hasActiveBall: hasActiveBall,
+		latencyComp: latencyComp,
+		adjustTiming: adjustTiming,
+		hand: hand,
+		toggleHand: toggleHand,
+		batter: function () {
+			return batter
+		},
+		knownMeshIds: function () {
+			return cursorIds.filter(function (x) {
+				return x !== null
+			})
+		},
+	}
+})()

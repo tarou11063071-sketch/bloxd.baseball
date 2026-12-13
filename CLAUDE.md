@@ -1,0 +1,83 @@
+# CLAUDE.md — Bloxd Baseball 開発メモ
+
+Bloxd.io の **World Code**（F8 で開くワールド全体のコード）で動く野球ゲーム。
+`src/` を機能ごとに分割して書き、`node build.js` で 1 ファイル `dist_world_code.js` に連結して貼り付ける。
+
+## ビルド・テスト
+
+```bash
+node build.js            # 連結 + 禁止API検出 + 構文チェック（vm.Script と node --check）
+node build.js --smoke    # さらに tools/smoke_test.js（モック api で実際に動かす）
+```
+
+- `dist_world_code.js` は生成物。**直接編集しない**（src を直して再ビルド）。
+- スモークテストは公式ドキュメント（`Bloxdy/code-api`）があれば、使っている
+  ブロック名・アイテム名・サウンド名・パーティクル名を公式リストと照合する。
+  場所は環境変数 `BLOXD_DOCS`（既定 `/home/user/bloxdy/code-api`）。
+  取得: `git clone --depth 1 https://github.com/Bloxdy/code-api`
+- モックに無い `api.xxx` を呼ぶとテストが失敗する → 新しい API を使うときは
+  公式ドキュメントで実在を確認してからモック（tools/smoke_test.js）にも追加する。
+
+## ファイル構成（番号順に連結される）
+
+| ファイル | 役割 |
+|---|---|
+| `src/00_utils.js` | `U`: 数学・`U.call`（try/catch 付き api 呼び出し）・tick 駆動タイマー `U.after`・一時テキスト `U.flash` |
+| `src/01_config.js` | `CFG`: すべての調整値（球場寸法・ゾーン・球速係数・打撃・守備・サウンド・キー） |
+| `src/02_field.js` | `Field`: 球場の自動生成（チャンク単位キュー）、3Dストライクゾーン枠、スコアボード(B/S/Oランプ)、CPU投手NPC |
+| `src/03_ball.js` | `Balls`: ボールの生成・移動・軌跡・**確実な消去**（registry 一元管理、寿命、リトライ、掃除） |
+| `src/04_pitches.js` | `Pitches`: 20種+超スローボールの定義、6方向分類、オリジナル変化球（元球種ベース）と価格式、軌道計算 |
+| `src/05_pitching.js` | `Pitching`: CPU投手 / 人間投手（狙いマーカー・持ち球切替）、投球中ボールの更新と見逃し判定 |
+| `src/06_batting.js` | `Batting`: 打者視点・3Dミートカーソル・スイング評価・打球物理・簡易守備判定・HR演出・中継カメラ |
+| `src/07_profile.js` | `Profile`: XP/コイン、球種解放（必要XPは所持数で増加）、持ち球（1方向2・合計12）、オリジナル作成/改造、DB保存 |
+| `src/08_game.js` | `Game`: 打者/投手/順番待ち、カウント、結果処理、報酬 |
+| `src/09_ui.js` | `UI`: HUD(RightInfoText)、customButtons、ショップ画面を使った専用UI（ラボ/解放/持ち球/CPU設定） |
+| `src/10_main.js` | コールバック登録・コマンド（`/bat` `/pitch` `/lab` `/clearballs` …） |
+
+モジュール間は「呼び出し時に参照」するだけなので順序依存はない（トップレベル初期化で他モジュールの関数を呼ばないこと）。
+
+## Bloxd.io World Code の制約（公式ドキュメントで確認済み）
+
+- **コールバックは代入形式** `tick = function (ms) {}` で登録（公式推奨。`function tick(){}` 宣言はモジュール実行時に効かない可能性）。
+- `tick` は 20回/秒（50ms）。`api.now()` は tick 開始時の時刻。
+- **`setTimeout` / `setInterval` は無い**（`@plugins/helpers` を import すれば使えるが、1ファイル貼り付けのため使わない）→ `U.after(ms, fn)`。
+- 重い処理は `api.isNearInterrupt()` を見て分割（時間超過で強制中断される）。球場生成はプラン計算もブロック設置も tick に分割済み。
+- 未ロードチャンクには置けない: `api.isBlockInLoadedChunk(x,y,z)` / `api.getBlock()==="Unloaded"`。チャンクは 32³。
+- メッシュ: `api.attemptCreateMeshEntity("Box", {width,height,depth,diffuseColor,emissiveColor,meshOffset,hideDist}, name)`。
+  上限は物理なし **400 個**（失敗時 `null`）、各プレイヤーに見えるのは種類ごとに近い **100 個**。
+- 削除: `api.deleteEntity(eId)`（プレイヤー以外なんでも）。予備に `api.deleteMeshEntity(eId)`。外部要因の削除は `onEntityDeleted`。
+- `playerCommand(playerId, command)`: 処理したら `true`。処理しないなら **何も返さない**（false を返すとゲーム本来のコマンドも止まる）。
+- `onPlayerClick(playerId, wasAltClick)`: 左右クリック両方。タッチ端末は常に `wasAltClick=false`。
+- `onPlayerAltAction` は押しっぱなしで 50〜150ms ごとに連続発火 → 使っていない（スイングは onPlayerClick）。
+- ボタン: client option `customButtons` = `[{id, icon(FontAwesome), keycode, description}]`、押下は `onPlayerPressedButton`。
+  使えるキーは `KeyA`〜`KeyZ`、`Digit0`〜`9`、矢印、`Space` のみ（元の機能も残る：WASD/E/Q/T などは避ける）。
+- 専用UI: ショップ（`createShopItemForPlayer` + `userInput` の text/number/dropdown）→ `onPlayerBoughtShopItem(pid, cat, key, item, userInput)`。
+- カメラ: client option `gameCamera`（`mode: "fixed"` + `lookAt: entityId` で打球を追う中継カメラ）。戻すときは `{mode:"default"}`。
+- 保存: `setLobbyDbValue`（球場の位置・生成済みフラグ）、`setPlayerDbValue`（プロフィール JSON）。値は string|number。
+- 名前は実在するものだけ: ブロック（`Grass Block`, `Dirt`, `Dirt Slab`, `White Concrete(Slab)`, `Green/Yellow/Red/Lime/Gray/Black Concrete`, `Net`, `Invisible Solid`）、
+  サウンド（`hit1`, `rpgMetalPot1`, `drumSwish1`, `bigDrumSwish1`, `rpgDropLeather`, `snare`, `lowDrum1`, `crowdCheer`, `trumpetFlare`, `exp_levelup`, `firecracker`(prefix), `uiClick`, `wood1`）、
+  パーティクル（texture `square_particle`、presetId `<色>FirecrackerLarge`）、ショップ画像アイテム（`Book` `Gold Bar` `Snowball` `Name Tag` `Arrow` `Compass` `Diamond` `Iron Bar` `Firecracker` `Stick`）。
+
+## 座標系・ゲーム設計
+
+- 原点 `origin` = ホームベース位置の **地面ブロック**。ホーム→センターが **+Z**、捕手から見て左(三塁/レフト)が **+X**。
+- 原点は `CFG.FIELD.ORIGIN`、なければロビーDB、なければ「最初に入ったプレイヤーの足元（参加3秒後）」。`/buildfield` で作り直し（オーナーのみ）。
+- 投球軌道（`04_pitches.js` 冒頭のコメント参照）は p=1 で必ず目標点に到達する式。到達時間 = `TIME_K / 球速`。
+- 打撃判定: `e = クリック時刻 - 遅延補正 - 到達時刻`。|e|≤JUST でジャスト、≤HIT_WINDOW で当たり得る。
+  カーソル正規化座標でボールとのズレを見て、芯(CORE_R)＝強い打球、ボールがカーソルより上＝フライ、下＝ゴロ。
+- テンポ: 結果→次の投球 1.6 秒（HRは3秒）。投球中ボールは捕球後すぐ消去、打球は着弾/結果から 1 秒で消去。
+- ボール寿命: 各フェーズ 5 秒・生成から 9 秒で強制 `deleteEntity`。`/clearballs [all]` で緊急全消去。
+
+## 実機で要確認（ドキュメントだけでは確定できない点）
+
+- Box メッシュの原点が中心か（`meshOffset:[0,0,0]` を明示。ずれていたら `CFG.MESH_Y_OFFSET` で補正）。
+- `setEntityRotation` がメッシュ（ホームベース先端・CPU投手 Person）に効くか。
+- ショップ項目で `cost` を省略したとき無料で「購入」できるか（できない場合はチャットコマンド `/mypitch` `/unlock` `/equip` で代替可能）。
+- 通信遅延: `CFG.BAT.LATENCY_COMP_MS`（既定110ms）。各自 `/timing ±ms` で調整。
+- World Code の文字数上限（未記載）。現在 dist は約 120KB。
+
+## コーディング規約
+
+- ES2017 程度で書く（`?.` / `??` / import / require / setTimeout は build.js が拒否）。
+- api 呼び出しは原則 `U.call("name", [args], fallback)`。毎 tick の高頻度呼び出しのみ直接 try/catch。
+- 調整値は `CFG` に置く。表示文言は日本語。

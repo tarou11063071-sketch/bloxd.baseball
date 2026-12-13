@@ -1,0 +1,299 @@
+// =====================================================================
+// 05_pitching.js — 投球システム（CPU投手 / 人間投手）
+//  - CPU投手: 打者がいて人間投手がいなければ、テンポよく自動で投げる
+//  - 人間投手: マウンドで視点を動かすと狙い(赤マーカー・本人にだけ見える)が動き、
+//              クリックで投球。← → で持ち球（最大12球種）から球種変更
+//  - 投球中のボールは Pitching が動かし、打たれたら Batting に引き渡す
+// =====================================================================
+
+const Pitching = (function () {
+	let live = null // 投球中のボール
+	let windup = null // 投球モーション中
+	let nextPitchAt = 0
+	let human = null // 人間投手の playerId
+	let aimId = null
+	let aimPoint = null
+	const sel = {} // pid -> レパートリー内の index
+	const hands = {} // pid -> 1(右投げ) / -1(左投げ)
+
+	function isIdle() {
+		return live === null && windup === null && !Batting.hasActiveBall()
+	}
+	function scheduleNext(ms) {
+		nextPitchAt = U.now() + ms
+	}
+	function getLive() {
+		return live
+	}
+	// 打撃でボールを引き取る
+	function takeLive() {
+		const l = live
+		live = null
+		return l
+	}
+
+	// ---------------- 球種の選択 ----------------
+	// 人間投手が投げられるのは「試合用の持ち球（ロードアウト）」だけ
+	function repertoire(pid) {
+		const list = Profile.loadoutDefs(pid)
+		return list.length > 0 ? list : [Pitches.get("straight")]
+	}
+	function currentPitch(pid) {
+		const rep = repertoire(pid)
+		const i = ((sel[pid] || 0) % rep.length + rep.length) % rep.length
+		return rep[i]
+	}
+	function cycle(pid, dir) {
+		const rep = repertoire(pid)
+		sel[pid] = (((sel[pid] || 0) + dir) % rep.length + rep.length) % rep.length
+		U.call("playSound", [pid, CFG.SOUNDS.UI[0], CFG.SOUNDS.UI[1], CFG.SOUNDS.UI[2]])
+		UI.refreshPitcherHud(pid)
+	}
+	function selectByKey(pid, key) {
+		const rep = repertoire(pid)
+		for (let i = 0; i < rep.length; i++) {
+			if (rep[i].key === key) {
+				sel[pid] = i
+				UI.refreshPitcherHud(pid)
+				return true
+			}
+		}
+		return false
+	}
+	function hand(pid) {
+		return hands[pid] || 1
+	}
+	function toggleHand(pid) {
+		hands[pid] = -hand(pid)
+		return hands[pid]
+	}
+
+	function cpuChoose(batterId) {
+		const mode = Game.cpuMode(batterId)
+		if (mode.indexOf("p:") === 0) {
+			const d = Pitches.get(mode.slice(2))
+			if (d) return d
+		}
+		if (mode === "draft") return UI.draftDef(batterId) // ラボの試作球（保存前に試せる）
+		if (mode.indexOf("c:") === 0) {
+			const d2 = Profile.customDef(batterId, Number(mode.slice(2)))
+			if (d2) return d2
+		}
+		return U.pick(Pitches.presets())
+	}
+
+	// 狙うコース（ゾーン正規化座標 → ワールド）
+	function chooseTarget(def, strikeRate) {
+		const z = Field.zone()
+		let u, w
+		if (Math.random() < strikeRate) {
+			u = U.rand(-0.85, 0.85)
+			w = def.v < -0.5 ? U.rand(-0.95, 0.3) : U.rand(-0.85, 0.85)
+		} else if (Math.random() < 0.5) {
+			u = (Math.random() < 0.5 ? -1 : 1) * U.rand(1.15, 1.7)
+			w = U.rand(-1, 1)
+		} else {
+			u = U.rand(-1, 1)
+			w = (def.v < -0.5 ? -1 : Math.random() < 0.5 ? -1 : 1) * U.rand(1.12, 1.5)
+		}
+		return [z.cx + u * z.halfW, z.cy + w * z.halfH, z.z]
+	}
+
+	// ---------------- 投球 ----------------
+	function startWindup(def, target, pitcherId, h, ms) {
+		const t = U.now()
+		windup = { def: def, target: target, pitcherId: pitcherId, hand: h, releaseAt: t + ms }
+		const b = Game.batter()
+		if (b) U.flash(b, "middleTextLower", pitcherId ? "投手 投球モーション…" : "CPU 投球モーション…", ms)
+	}
+
+	function release() {
+		const w = windup
+		windup = null
+		if (!Field.isReady()) return
+		const rp = Field.releasePoint(w.hand)
+		const traj = Pitches.buildTrajectory(w.def, { release: rp, target: w.target, hand: w.hand })
+		const rec = Balls.spawn(rp, { trailColor: Pitches.color(w.def) })
+		if (!rec) {
+			scheduleNext(1000)
+			return
+		}
+		const t = U.now()
+		live = {
+			rec: rec,
+			traj: traj,
+			def: w.def,
+			releaseAt: t,
+			arriveAt: t + traj.Tms,
+			batterId: Game.batter(),
+			pitcherId: w.pitcherId,
+			swung: false,
+			whiffText: null,
+			resolved: false,
+			caught: false,
+		}
+		rec.update = updateLive
+		rec.onDestroy.push(onBallDestroyed)
+		const S = CFG.SOUNDS.RELEASE
+		U.call("broadcastSound", [S[0], S[1], S[2], { playerIdOrPos: rp, maxHearDist: 60, refDistance: 8 }])
+	}
+
+	function lateGrace(batterId) {
+		return Batting.latencyComp(batterId) + CFG.BAT.HIT_WINDOW_MS + 30
+	}
+
+	function updateLive(rec, t) {
+		if (!live || live.rec !== rec || rec.phase !== "pitch") return
+		const traj = live.traj
+		let p = Pitches.progressAt(traj, t - live.releaseAt)
+		if (p >= traj.pEnd) {
+			p = traj.pEnd
+			if (!live.caught) {
+				live.caught = true
+				const S = CFG.SOUNDS.CATCH
+				U.call("broadcastSound", [S[0], S[1], S[2], { playerIdOrPos: Field.home(), maxHearDist: 40, refDistance: 6 }])
+			}
+		}
+		Balls.move(rec, Pitches.pointAt(traj, p))
+		if (!live.caught) Balls.trail(rec)
+		if (!live.resolved && t >= live.arriveAt + lateGrace(live.batterId)) resolveNoContact()
+	}
+
+	// バットに当たらなかった投球の判定（見逃し/ボール/空振り）
+	function resolveNoContact() {
+		const l = live
+		l.resolved = true
+		live = null
+		const a = l.traj.arrive
+		const z = Field.zone()
+		const tol = CFG.ZONE.BALL_TOLERANCE + CFG.BALL.SIZE / 2
+		const inZone = a[0] >= z.left - tol && a[0] <= z.right + tol && a[1] >= z.bottom - tol && a[1] <= z.top + tol
+		const outcome = l.swung ? "swinging" : inZone ? "called" : "ball"
+		const rec = l.rec
+		U.after(120, function () {
+			if (Balls.get(rec.id)) Balls.destroy(rec, "caught")
+		})
+		Game.onPitchResult(l, outcome, inZone)
+	}
+
+	function onBallDestroyed(rec, reason) {
+		// 判定前に消された（/clearballs やタイムアウト）→ 投球を無効にして次へ
+		if (live && live.rec === rec && !live.resolved) {
+			live = null
+			scheduleNext(CFG.PITCH.NEXT_PITCH_MS)
+			U.debug("pitch cancelled: " + reason)
+		}
+	}
+
+	// ---------------- 人間投手 ----------------
+	function setHuman(pid) {
+		human = pid
+		if (sel[pid] === undefined) sel[pid] = 0
+		Field.placeNpc(true)
+		createAim(pid)
+		scheduleNext(800)
+	}
+	function clearHuman() {
+		human = null
+		Field.placeNpc(false)
+		if (aimId !== null) U.call("deleteEntity", [aimId])
+		aimId = null
+		aimPoint = null
+		scheduleNext(CFG.PITCH.FIRST_PITCH_MS)
+	}
+	function createAim(pid) {
+		if (aimId !== null) U.call("deleteEntity", [aimId])
+		aimId = U.call(
+			"attemptCreateMeshEntity",
+			["Box", { width: 0.16, height: 0.16, depth: 0.02, diffuseColor: [255, 40, 40], emissiveColor: [255, 40, 40], meshOffset: [0, 0, 0], hideDist: 80 }, ""],
+			null,
+		)
+		if (aimId === null || aimId === undefined) {
+			aimId = null
+			return
+		}
+		// 狙いは投手本人にだけ見せる
+		U.call("setTargetedPlayerSettingForEveryone", [aimId, "canSee", false, true])
+		U.call("setOtherEntitySetting", [pid, aimId, "canSee", true])
+	}
+	function updateAim() {
+		if (human === null || !Field.isReady()) return
+		const f = U.call("getPlayerFacingInfo", [human], null)
+		if (!f || !f.camPos || !f.dir) return
+		const z = Field.zone()
+		if (f.dir[2] > -0.05) return // ホームの方を向いていない
+		const s = (z.z - f.camPos[2]) / f.dir[2]
+		const x = U.clamp(f.camPos[0] + f.dir[0] * s, z.left - z.halfW * 0.9, z.right + z.halfW * 0.9)
+		const y = U.clamp(f.camPos[1] + f.dir[1] * s, z.bottom - z.halfH * 0.7, z.top + z.halfH * 0.7)
+		aimPoint = [x, y, z.z]
+		if (aimId !== null) U.call("setPosition", [aimId, x, y + CFG.MESH_Y_OFFSET, z.z + 0.5])
+	}
+	function humanThrow(pid) {
+		if (pid !== human) return
+		if (!isIdle() || U.now() < nextPitchAt) {
+			U.flash(pid, "middleTextLower", "まだ投げられません（前の投球の判定中）", 700)
+			return
+		}
+		if (!aimPoint) updateAim()
+		if (!aimPoint) {
+			U.flash(pid, "middleTextLower", "ホームベースの方を向いて狙いを定めてください", 1200)
+			return
+		}
+		const def = currentPitch(pid)
+		const sc = CFG.PITCH.CONTROL_SCATTER
+		const target = [aimPoint[0] + U.rand(-sc, sc), aimPoint[1] + U.rand(-sc, sc), aimPoint[2]]
+		startWindup(def, target, pid, hand(pid), CFG.PITCH.HUMAN_WINDUP_MS)
+	}
+	function enforcePitcherSpot() {
+		if (human === null) return
+		const p = U.call("getPosition", [human], null)
+		const s = Field.pitcherStand()
+		if (p && U.dist(p, s) > 1.2) U.call("setPosition", [human, s[0], s[1], s[2]])
+	}
+
+	// ---------------- tick ----------------
+	function tick(t) {
+		if (windup && t >= windup.releaseAt) release()
+		updateAim()
+		enforcePitcherSpot()
+		const b = Game.batter()
+		if (human === null && b !== null && Field.isReady() && isIdle() && t >= nextPitchAt) {
+			const def = cpuChoose(b)
+			startWindup(def, chooseTarget(def, Game.cpuStrikeRate(b)), null, 1, CFG.PITCH.WINDUP_MS)
+		}
+	}
+
+	// 打者が抜けた等で投球を打ち切る
+	function abort() {
+		windup = null
+		if (live) {
+			const rec = live.rec
+			live = null
+			if (Balls.get(rec.id)) Balls.destroy(rec, "abort")
+		}
+	}
+
+	return {
+		tick: tick,
+		getLive: getLive,
+		takeLive: takeLive,
+		isIdle: isIdle,
+		scheduleNext: scheduleNext,
+		repertoire: repertoire,
+		currentPitch: currentPitch,
+		cycle: cycle,
+		selectByKey: selectByKey,
+		hand: hand,
+		toggleHand: toggleHand,
+		setHuman: setHuman,
+		clearHuman: clearHuman,
+		human: function () {
+			return human
+		},
+		humanThrow: humanThrow,
+		abort: abort,
+		knownMeshIds: function () {
+			return aimId !== null ? [aimId] : []
+		},
+	}
+})()
