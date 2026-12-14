@@ -93,6 +93,9 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 - 捕手: `Field` が常設の捕手メッシュ（sitting ポーズ・`CFG.FIELD.CATCHER_*`）を出す。プレー中は隠して Play の立って動く捕手に交代、人間が捕手なら隠す。
 - 打った瞬間: 打席の打者そのものが走る（人間は本人を Play が動かし `enforceStand` はプレー中停止、NPC は打席メッシュを消して走るメッシュ1体）。
   CPU投手はマウンドのメッシュ自身が P として動く。動いているメッシュには走るアニメーション（`animateEntity` ループ）。
+- 打者カーソル: `CFG.BAT.AIM_MODE = "cursor"` で gameCamera の `playerFacing:"cursor"`（画面は固定、マウスの下の点を向く）。カメラ→その点の線とゾーン面の交点がカーソル。動かなければ `"camera"` に戻す。
+- 人間の野手の送球: 捕ったら [1]〜[4]塁 / [5]中継 / クリック=おまかせ（`Play.humanThrowTo`、`HUMAN_AUTO_THROW_MS` で自動）。
+- 野手・走者の速さ: 走力(m/秒) × `PLAY.FIELD_SPEED_K` / `RUN_SPEED_K`。
 - 捕手のサイン（`Match.signButton/ensureSign/signTarget`）: 人間の捕手は [→]球種 [↑]コース、CPU捕手は毎球自動。CPU投手は `MATCH.SIGN_FOLLOW` の確率で従い、外れると首を振る。人間投手には表示のみ。
 - 人型メッシュは作成時に `lockHeadToBody`（頭だけ回る＝走り方が変、の対策。`U.call` 内で自動）。HUD は `UI_MAX_SEGMENTS` 以内に色区切りをまとめる。
 - `U.call` は NaN/Infinity・巨大値・長すぎる文字列の引数を送らない（"Argument too large" 対策）、同じ id の二重 `deleteEntity` もしない。

@@ -351,6 +351,7 @@ onPlayerPressedButton = function (playerId, buttonId) {
 	try {
 		const r = UI.role(playerId)
 		if (buttonId === "swing") Batting.swing(playerId, false)
+		else if (/^throw[1-5]$/.test(buttonId)) Play.humanThrowTo(playerId, Number(buttonId.slice(5)))
 		else if (buttonId === "signPitch") Match.signButton(playerId, "pitch")
 		else if (buttonId === "signLoc") Match.signButton(playerId, "loc")
 		else if (buttonId === "steal") Match.setSteal(playerId, true)

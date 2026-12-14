@@ -158,6 +158,7 @@ const CFG = {
 		// 打者はバッターボックスの中に立ち、カメラは打者の斜め後ろ上（パワプロ視点）に固定。
 		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
 		CAMERA: "fixed",
+		AIM_MODE: "cursor", // "cursor"=マウスカーソルにミートカーソルが付いてくる / "camera"=視点を動かして狙う
 		NUDGE_STEP: 0.06, // 矢印キー1回でカーソルが動く距離(m)
 		BOX_OFFSET_X: 0.95, // ホームベース中心から打者の立ち位置までの横距離
 		CAM_BACK: 3.2, // カメラ: ホームベースの何m後ろ
@@ -215,12 +216,12 @@ const CFG = {
 		SIM_DT: 0.05, // 打球軌道の計算刻み(秒)
 		SIM_S: 12, // 何秒先まで計算するか
 		ROLL_DECEL: 3.8, // 転がる打球の減速(m/秒²)
-		ACCEL_S: 0.7, // 野手がトップスピードになるまで(秒)
+		ACCEL_S: 0.5, // 野手がトップスピードになるまで(秒)
 		LONG_THROW_PENALTY: 0.025, // 40mを超える送球は1mごとにこれだけ余裕が要る（外野からの一塁送球は普通は間に合わない）
-		REACT_S: 0.35, // 野手の反応時間
+		REACT_S: 0.25, // 野手の反応時間
 		REACH: 1.7, // 捕球できる水平距離(m)
 		CATCH_H: 2.7, // 捕球できる高さ(地面から m)
-		THROW_SPEED: 30, // 送球の速さ(m/秒)・肩力で上下
+		THROW_SPEED: 34, // 送球の速さ(m/秒)・肩力で上下
 		RELEASE_S: 0.35, // 捕ってから投げるまで
 		PICKUP_S: 0.25, // ゴロを捕る動作
 		STEP_ON_R: 6, // この距離以内の塁は自分で踏みに行く
@@ -233,7 +234,7 @@ const CFG = {
 		PREDECIDE: 0.3, // 塁の手前この割合で次の塁を狙うか決める
 		MAX_MS: 22000, // プレーの最大時間
 		END_DELAY_MS: 700, // プレー終了→ボール消去
-		HUMAN_AUTO_THROW_MS: 1200, // 人間（守備モードB）が捕ってから自動送球まで
+		HUMAN_AUTO_THROW_MS: 2200, // 人間（守備モードB）が捕ってから自動送球まで
 		HUMAN_GIVEUP_S: 2.5, // 人間が追いつけないときに自動で動かすまでの猶予
 		GLOW: true, // 打球に光る目印
 		GLOW_SIZE: 0.32,
@@ -250,7 +251,7 @@ const CFG = {
 		DIVE_DOWN_S: 0.7, // 飛びついた後に起き上がるまで
 		BOBBLE: 0.035, // ゴロをファンブルする確率（守備力で上下）
 		BOBBLE_S: 0.9, // ファンブルのロス
-		RETURN_SPEED: 6, // プレー後に守備位置へ戻る速さ
+		RETURN_SPEED: 7.5, // プレー後に守備位置へ戻る速さ
 		RETURN_MAX_MS: 3000,
 		// 走塁のリアルさ
 		LEAD: 0.1, // 塁上の走者のリード（塁間の割合）
@@ -262,7 +263,9 @@ const CFG = {
 		RUN_ACCEL_S: 1.1, // トップスピードまでの時間
 		TURN_RUNT: 0.55, // 塁を回るときの減速（加速の途中に戻す）
 		// 守備位置ごとの補正（react: 反応の遅れ+秒, reach: 捕球範囲の倍率）
-		ROLE: { P: { react: 0.3, reach: 0.7 }, C: { react: 0.2, reach: 0.8 }, LF: { react: 0.6, reach: 0.85, pickup: 0.5 }, CF: { react: 0.55, reach: 0.85, pickup: 0.5 }, RF: { react: 0.6, reach: 0.85, pickup: 0.5 }, "2B": { react: 0.15 }, SS: { react: 0.15 } },
+		FIELD_SPEED_K: 1.12, // 野手の走る速さの係数（走力50で約8.4m/秒）
+		RUN_SPEED_K: 1.15, // 走者の速さの係数（走力50で約8.2m/秒・一塁到達 約4.2秒）
+		ROLE: { P: { react: 0.25, reach: 0.7 }, C: { react: 0.15, reach: 0.8 }, LF: { react: 0.3, reach: 0.85, pickup: 0.35 }, CF: { react: 0.25, reach: 0.85, pickup: 0.35 }, RF: { react: 0.3, reach: 0.85, pickup: 0.35 }, "2B": { react: 0.15 }, SS: { react: 0.15 } },
 		MARKER: true, // 落下点マーカー
 		TRAIL_N: 6,
 	},

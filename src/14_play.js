@@ -147,6 +147,8 @@ const Play = (function () {
 			cams: setup.cams || [],
 			distM: 0,
 		}
+		// 実際の野球の速さに：走力(m/秒)にプロの全力疾走の係数を掛ける（50で約8.2m/秒）
+		for (let i = 0; i < pl.fielders.length; i++) pl.fielders[i].speed *= PC.FIELD_SPEED_K
 		// 一塁線/三塁線の外に落ちるファウル：捕れるフライだけプレー（ファウルフライ）
 		if (path.foul) {
 			const ic = bestIntercept(pl, 0, path.firstLand === -1 ? path.pts.length : path.firstLand)
@@ -247,7 +249,7 @@ const Play = (function () {
 		F.reach *= R.reach || 1
 	}
 	function mkRunner(pl, info, start, isBatter) {
-		const r = { aggr: U.rand(0.88, 1.12), runT: 0, m: info.m, ref: info.ref || null, pid: info.pid || null, speed: info.speed, start: start, prog: start, target: start, state: "run", batter: isBatter, forced: false, steal: !!info.steal, mesh: null, tagged: false, mustReturn: false, delay: isBatter ? PC.RUN_START_S : 0, name: info.name || "" }
+		const r = { aggr: U.rand(0.88, 1.12), runT: 0, m: info.m, ref: info.ref || null, pid: info.pid || null, speed: info.speed * PC.RUN_SPEED_K, start: start, prog: start, target: start, state: "run", batter: isBatter, forced: false, steal: !!info.steal, mesh: null, tagged: false, mustReturn: false, delay: isBatter ? PC.RUN_START_S : 0, name: info.name || "" }
 		// 人間の打者走者・NPC走者はメッシュで走らせる（人間の塁上走者は本人を動かす）
 		if (!r.pid) r.mesh = mkPerson(runnerPos(start), r.name)
 		if (!isBatter && !r.pid && info.mesh) {
@@ -611,6 +613,7 @@ const Play = (function () {
 		// 人間の守備（モードB）が捕球したら：クリック or 一定時間で自動送球
 		if (pl.ball.state === "held" && pl.ball.waitHuman && t >= pl.ball.waitHuman) {
 			pl.ball.waitHuman = 0
+			pl.ball.humanGo = true
 			afterCatch(pl, pl.ball.holder, t)
 		}
 
@@ -755,9 +758,8 @@ const Play = (function () {
 				}
 				if (pl.foulPop) pl.caughtFoul = true
 			}
-			if (F.mode === "B" && F.pid) {
-				pl.ball.waitHuman = t + PC.HUMAN_AUTO_THROW_MS
-				U.flash(F.pid, "middleTextUpper", L(F.pid, "捕球！ クリックで送球（自動で一番いい塁へ）", "Got it! Click to throw (auto picks the best base)"), PC.HUMAN_AUTO_THROW_MS)
+			if (F.pid) {
+				askHumanThrow(pl, F, t)
 			} else {
 				pl.ball.waitHuman = 0
 				pl.ball.pickAt = t
@@ -784,7 +786,53 @@ const Play = (function () {
 		if (pos === "C") return L(p, "捕手", "catcher")
 		return f ? L(p, f.name, f.en) : pos
 	}
+	// 人間の野手：投げる先を自分で選べる（[1]〜[4]塁 / [5]中継 / クリック=自動）。時間切れで自動
+	function askHumanThrow(pl, F, t) {
+		pl.ball.state = "held"
+		pl.ball.waitHuman = t + PC.HUMAN_AUTO_THROW_MS
+		U.flash(F.pid, "middleTextUpper", L(F.pid, "捕球！ [1]一塁 [2]二塁 [3]三塁 [4]本塁 [5]中継 / クリック=おまかせ", "Got it! [1]1B [2]2B [3]3B [4]Home [5]Cutoff / Click = auto"), PC.HUMAN_AUTO_THROW_MS)
+	}
+	function humanThrowTo(pid, n) {
+		const pl = cur
+		if (!pl || pl.ended || pl.ball.state !== "held" || !pl.ball.holder || pl.ball.holder.pid !== pid) return false
+		const F = pl.ball.holder
+		const t = U.now()
+		pl.ball.waitHuman = 0
+		delete pl.ball.stepTo
+		if (n >= 1 && n <= 4) {
+			const b = basePt(n)
+			if (dist2(F.p, b) < PC.STEP_ON_R) {
+				F.goal = [b[0], b[2]] // 近ければ自分で踏みに行く
+				pl.ball.stepTo = n
+			} else throwTo(pl, F, n, t)
+			return true
+		}
+		// 中継：決まった中継役、いなければ一番近い内野手へ
+		let R = pl.relayBy && pl.relayBy !== F ? pl.relayBy : null
+		if (!R) {
+			let bd = 1e9
+			for (let i = 0; i < pl.fielders.length; i++) {
+				const G = pl.fielders[i]
+				if (G === F || G.pos === "C" || ["1B", "2B", "SS", "3B", "P"].indexOf(G.pos) === -1) continue
+				const d = dist2(G.p, F.p)
+				if (d < bd) {
+					bd = d
+					R = G
+				}
+			}
+		}
+		if (!R) return false
+		R.goal = [R.p[0], R.p[2]]
+		throwTo(pl, F, 2, t, R)
+		return true
+	}
 	function afterCatch(pl, F, t) {
+		// 人間が中継で受けたときも、投げる先を選ばせる
+		if (F.pid && !pl.ball.humanGo) {
+			askHumanThrow(pl, F, t)
+			return
+		}
+		pl.ball.humanGo = false
 		// 走者が塁に着いていて止まっているなら判断し直す
 		for (let i = 0; i < pl.runners.length; i++) {
 			const r = pl.runners[i]
@@ -953,6 +1001,7 @@ const Play = (function () {
 		const pl = cur
 		if (!pl || pl.ended || pl.ball.state !== "held" || !pl.ball.holder || pl.ball.holder.pid !== pid || !pl.ball.waitHuman) return false
 		pl.ball.waitHuman = 0
+		pl.ball.humanGo = true
 		afterCatch(pl, pl.ball.holder, U.now())
 		return true
 	}
@@ -1151,6 +1200,7 @@ const Play = (function () {
 			returning = []
 		},
 		humanThrow: humanThrow,
+		humanThrowTo: humanThrowTo,
 		onBallLost: onBallLost,
 		abortAll: abortAll,
 		active: function () {

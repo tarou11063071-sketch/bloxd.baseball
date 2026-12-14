@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-14T08:37:51.124Z
+// Built: 2026-12-14T08:43:51.718Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -436,6 +436,7 @@ const CFG = {
 		// 打者はバッターボックスの中に立ち、カメラは打者の斜め後ろ上（パワプロ視点）に固定。
 		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
 		CAMERA: "fixed",
+		AIM_MODE: "cursor", // "cursor"=マウスカーソルにミートカーソルが付いてくる / "camera"=視点を動かして狙う
 		NUDGE_STEP: 0.06, // 矢印キー1回でカーソルが動く距離(m)
 		BOX_OFFSET_X: 0.95, // ホームベース中心から打者の立ち位置までの横距離
 		CAM_BACK: 3.2, // カメラ: ホームベースの何m後ろ
@@ -493,12 +494,12 @@ const CFG = {
 		SIM_DT: 0.05, // 打球軌道の計算刻み(秒)
 		SIM_S: 12, // 何秒先まで計算するか
 		ROLL_DECEL: 3.8, // 転がる打球の減速(m/秒²)
-		ACCEL_S: 0.7, // 野手がトップスピードになるまで(秒)
+		ACCEL_S: 0.5, // 野手がトップスピードになるまで(秒)
 		LONG_THROW_PENALTY: 0.025, // 40mを超える送球は1mごとにこれだけ余裕が要る（外野からの一塁送球は普通は間に合わない）
-		REACT_S: 0.35, // 野手の反応時間
+		REACT_S: 0.25, // 野手の反応時間
 		REACH: 1.7, // 捕球できる水平距離(m)
 		CATCH_H: 2.7, // 捕球できる高さ(地面から m)
-		THROW_SPEED: 30, // 送球の速さ(m/秒)・肩力で上下
+		THROW_SPEED: 34, // 送球の速さ(m/秒)・肩力で上下
 		RELEASE_S: 0.35, // 捕ってから投げるまで
 		PICKUP_S: 0.25, // ゴロを捕る動作
 		STEP_ON_R: 6, // この距離以内の塁は自分で踏みに行く
@@ -511,7 +512,7 @@ const CFG = {
 		PREDECIDE: 0.3, // 塁の手前この割合で次の塁を狙うか決める
 		MAX_MS: 22000, // プレーの最大時間
 		END_DELAY_MS: 700, // プレー終了→ボール消去
-		HUMAN_AUTO_THROW_MS: 1200, // 人間（守備モードB）が捕ってから自動送球まで
+		HUMAN_AUTO_THROW_MS: 2200, // 人間（守備モードB）が捕ってから自動送球まで
 		HUMAN_GIVEUP_S: 2.5, // 人間が追いつけないときに自動で動かすまでの猶予
 		GLOW: true, // 打球に光る目印
 		GLOW_SIZE: 0.32,
@@ -528,7 +529,7 @@ const CFG = {
 		DIVE_DOWN_S: 0.7, // 飛びついた後に起き上がるまで
 		BOBBLE: 0.035, // ゴロをファンブルする確率（守備力で上下）
 		BOBBLE_S: 0.9, // ファンブルのロス
-		RETURN_SPEED: 6, // プレー後に守備位置へ戻る速さ
+		RETURN_SPEED: 7.5, // プレー後に守備位置へ戻る速さ
 		RETURN_MAX_MS: 3000,
 		// 走塁のリアルさ
 		LEAD: 0.1, // 塁上の走者のリード（塁間の割合）
@@ -540,7 +541,9 @@ const CFG = {
 		RUN_ACCEL_S: 1.1, // トップスピードまでの時間
 		TURN_RUNT: 0.55, // 塁を回るときの減速（加速の途中に戻す）
 		// 守備位置ごとの補正（react: 反応の遅れ+秒, reach: 捕球範囲の倍率）
-		ROLE: { P: { react: 0.3, reach: 0.7 }, C: { react: 0.2, reach: 0.8 }, LF: { react: 0.6, reach: 0.85, pickup: 0.5 }, CF: { react: 0.55, reach: 0.85, pickup: 0.5 }, RF: { react: 0.6, reach: 0.85, pickup: 0.5 }, "2B": { react: 0.15 }, SS: { react: 0.15 } },
+		FIELD_SPEED_K: 1.12, // 野手の走る速さの係数（走力50で約8.4m/秒）
+		RUN_SPEED_K: 1.15, // 走者の速さの係数（走力50で約8.2m/秒・一塁到達 約4.2秒）
+		ROLE: { P: { react: 0.25, reach: 0.7 }, C: { react: 0.15, reach: 0.8 }, LF: { react: 0.3, reach: 0.85, pickup: 0.35 }, CF: { react: 0.25, reach: 0.85, pickup: 0.35 }, RF: { react: 0.3, reach: 0.85, pickup: 0.35 }, "2B": { react: 0.15 }, SS: { react: 0.15 } },
 		MARKER: true, // 落下点マーカー
 		TRAIL_N: 6,
 	},
@@ -2893,7 +2896,30 @@ const Batting = (function () {
 		if (batter === null || !Field.isReady()) return
 		const z = Field.zone()
 		const f = U.call("getPlayerFacingInfo", [batter], null)
-		if (f && f.dir && f.dir[2] > 0.05) {
+		if (f && f.dir && C.CAMERA === "fixed" && C.AIM_MODE === "cursor") {
+			// マウスカーソルの下の点を向く（playerFacing:"cursor"）。カメラ→その点の線がゾーン面と交わる所＝カーソル位置
+			const cam = Field.batterCamera(side(batter))
+			let o = f.camPos
+			if (!o) {
+				const pp = U.call("getPosition", [batter], null)
+				o = pp ? [pp[0], pp[1] + 1.6, pp[2]] : cam
+			}
+			const d = f.dir
+			let P
+			if (U.dist(o, cam) < 0.8) P = [o[0] + d[0] * 60, o[1] + d[1] * 60, o[2] + d[2] * 60]
+			else {
+				// 頭から見た方向 → 地面(または遠く)に当たる点を推定
+				let s = 120
+				const gt = Field.groundTop()
+				if (d[1] < -0.01) s = Math.min(s, (gt - o[1]) / d[1])
+				P = [o[0] + d[0] * s, o[1] + d[1] * s, o[2] + d[2] * s]
+			}
+			const dz = P[2] - cam[2]
+			if (dz > 0.5) {
+				const k = (z.z - cam[2]) / dz
+				lastAim = [cam[0] + (P[0] - cam[0]) * k, cam[1] + (P[1] - cam[1]) * k]
+			}
+		} else if (f && f.dir && f.dir[2] > 0.05) {
 			// fixed カメラ中は camPos が頭の位置を返すことがあるので、視線の起点はカメラ位置にそろえる
 			const o = C.CAMERA === "fixed" ? Field.batterCamera(side(batter)) : f.camPos
 			if (o) {
@@ -2922,19 +2948,18 @@ const Batting = (function () {
 		const z = Field.zone()
 		if (C.CAMERA === "fixed") {
 			const hm = Field.home()
-			U.call("setClientOption", [
-				pid,
-				"gameCamera",
-				{
+			const camOpt = {
 					mode: "fixed",
 					position: Field.batterCamera(side(pid)),
 					lookAt: [hm[0], hm[1] + 0.55, hm[2] + 5],
 					fov: C.CAM_FOV,
-					playerLook: { maxYaw: C.CAM_LOOK_YAW, maxPitch: C.CAM_LOOK_PITCH },
-					playerFacing: "camera",
+					// cursor: 画面は動かさず、マウスカーソルの位置にミートカーソルが付いてくる
+					playerLook: C.AIM_MODE === "cursor" ? undefined : { maxYaw: C.CAM_LOOK_YAW, maxPitch: C.CAM_LOOK_PITCH },
+					playerFacing: C.AIM_MODE === "cursor" ? "cursor" : "camera",
 					blendInMs: 300,
-				},
-			])
+				}
+			if (camOpt.playerLook === undefined) delete camOpt.playerLook
+			U.call("setClientOption", [pid, "gameCamera", camOpt])
 		} else {
 			U.call("setCameraDirection", [pid, [0, z.cy - (s[1] + 1.6), z.z - s[2]]])
 		}
@@ -4620,14 +4645,21 @@ const UI = (function () {
 				{ id: "nosteal", icon: "hand", keycode: K.NO_STEAL, description: L(pid, "盗塁しない（走塁は自動）", "Don't steal (auto running)") },
 				menu,
 			]
+		const throwBtns = [
+			{ id: "throw1", icon: "1", keycode: "Digit1", description: L(pid, "一塁へ送球", "Throw to 1B") },
+			{ id: "throw2", icon: "2", keycode: "Digit2", description: L(pid, "二塁へ送球", "Throw to 2B") },
+			{ id: "throw3", icon: "3", keycode: "Digit3", description: L(pid, "三塁へ送球", "Throw to 3B") },
+			{ id: "throw4", icon: "house", keycode: "Digit4", description: L(pid, "本塁へ送球", "Throw home") },
+			{ id: "throw5", icon: "arrows-turn-to-dots", keycode: "Digit5", description: L(pid, "中継（カットマン）へ", "Throw to the cutoff man") },
+		]
 		if (role === "fielder" && Match.catcherHuman() === pid)
-			return [
+			return throwBtns.concat([
 				{ id: "signPitch", icon: "hand", keycode: K.NEXT, description: L(pid, "サイン: 球種を変える", "Sign: change pitch") },
 				{ id: "signLoc", icon: "crosshairs", keycode: K.AIM_UP, description: L(pid, "サイン: コースを変える", "Sign: change location") },
 				menu,
 				leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)"),
-			]
-		if (role === "fielder") return [menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")]
+			])
+		if (role === "fielder") return throwBtns.concat([menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")])
 		if (role === "mini")
 			return [
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },
@@ -5630,6 +5662,7 @@ onPlayerPressedButton = function (playerId, buttonId) {
 	try {
 		const r = UI.role(playerId)
 		if (buttonId === "swing") Batting.swing(playerId, false)
+		else if (/^throw[1-5]$/.test(buttonId)) Play.humanThrowTo(playerId, Number(buttonId.slice(5)))
 		else if (buttonId === "signPitch") Match.signButton(playerId, "pitch")
 		else if (buttonId === "signLoc") Match.signButton(playerId, "loc")
 		else if (buttonId === "steal") Match.setSteal(playerId, true)
@@ -8735,6 +8768,8 @@ const Play = (function () {
 			cams: setup.cams || [],
 			distM: 0,
 		}
+		// 実際の野球の速さに：走力(m/秒)にプロの全力疾走の係数を掛ける（50で約8.2m/秒）
+		for (let i = 0; i < pl.fielders.length; i++) pl.fielders[i].speed *= PC.FIELD_SPEED_K
 		// 一塁線/三塁線の外に落ちるファウル：捕れるフライだけプレー（ファウルフライ）
 		if (path.foul) {
 			const ic = bestIntercept(pl, 0, path.firstLand === -1 ? path.pts.length : path.firstLand)
@@ -8835,7 +8870,7 @@ const Play = (function () {
 		F.reach *= R.reach || 1
 	}
 	function mkRunner(pl, info, start, isBatter) {
-		const r = { aggr: U.rand(0.88, 1.12), runT: 0, m: info.m, ref: info.ref || null, pid: info.pid || null, speed: info.speed, start: start, prog: start, target: start, state: "run", batter: isBatter, forced: false, steal: !!info.steal, mesh: null, tagged: false, mustReturn: false, delay: isBatter ? PC.RUN_START_S : 0, name: info.name || "" }
+		const r = { aggr: U.rand(0.88, 1.12), runT: 0, m: info.m, ref: info.ref || null, pid: info.pid || null, speed: info.speed * PC.RUN_SPEED_K, start: start, prog: start, target: start, state: "run", batter: isBatter, forced: false, steal: !!info.steal, mesh: null, tagged: false, mustReturn: false, delay: isBatter ? PC.RUN_START_S : 0, name: info.name || "" }
 		// 人間の打者走者・NPC走者はメッシュで走らせる（人間の塁上走者は本人を動かす）
 		if (!r.pid) r.mesh = mkPerson(runnerPos(start), r.name)
 		if (!isBatter && !r.pid && info.mesh) {
@@ -9199,6 +9234,7 @@ const Play = (function () {
 		// 人間の守備（モードB）が捕球したら：クリック or 一定時間で自動送球
 		if (pl.ball.state === "held" && pl.ball.waitHuman && t >= pl.ball.waitHuman) {
 			pl.ball.waitHuman = 0
+			pl.ball.humanGo = true
 			afterCatch(pl, pl.ball.holder, t)
 		}
 
@@ -9343,9 +9379,8 @@ const Play = (function () {
 				}
 				if (pl.foulPop) pl.caughtFoul = true
 			}
-			if (F.mode === "B" && F.pid) {
-				pl.ball.waitHuman = t + PC.HUMAN_AUTO_THROW_MS
-				U.flash(F.pid, "middleTextUpper", L(F.pid, "捕球！ クリックで送球（自動で一番いい塁へ）", "Got it! Click to throw (auto picks the best base)"), PC.HUMAN_AUTO_THROW_MS)
+			if (F.pid) {
+				askHumanThrow(pl, F, t)
 			} else {
 				pl.ball.waitHuman = 0
 				pl.ball.pickAt = t
@@ -9372,7 +9407,53 @@ const Play = (function () {
 		if (pos === "C") return L(p, "捕手", "catcher")
 		return f ? L(p, f.name, f.en) : pos
 	}
+	// 人間の野手：投げる先を自分で選べる（[1]〜[4]塁 / [5]中継 / クリック=自動）。時間切れで自動
+	function askHumanThrow(pl, F, t) {
+		pl.ball.state = "held"
+		pl.ball.waitHuman = t + PC.HUMAN_AUTO_THROW_MS
+		U.flash(F.pid, "middleTextUpper", L(F.pid, "捕球！ [1]一塁 [2]二塁 [3]三塁 [4]本塁 [5]中継 / クリック=おまかせ", "Got it! [1]1B [2]2B [3]3B [4]Home [5]Cutoff / Click = auto"), PC.HUMAN_AUTO_THROW_MS)
+	}
+	function humanThrowTo(pid, n) {
+		const pl = cur
+		if (!pl || pl.ended || pl.ball.state !== "held" || !pl.ball.holder || pl.ball.holder.pid !== pid) return false
+		const F = pl.ball.holder
+		const t = U.now()
+		pl.ball.waitHuman = 0
+		delete pl.ball.stepTo
+		if (n >= 1 && n <= 4) {
+			const b = basePt(n)
+			if (dist2(F.p, b) < PC.STEP_ON_R) {
+				F.goal = [b[0], b[2]] // 近ければ自分で踏みに行く
+				pl.ball.stepTo = n
+			} else throwTo(pl, F, n, t)
+			return true
+		}
+		// 中継：決まった中継役、いなければ一番近い内野手へ
+		let R = pl.relayBy && pl.relayBy !== F ? pl.relayBy : null
+		if (!R) {
+			let bd = 1e9
+			for (let i = 0; i < pl.fielders.length; i++) {
+				const G = pl.fielders[i]
+				if (G === F || G.pos === "C" || ["1B", "2B", "SS", "3B", "P"].indexOf(G.pos) === -1) continue
+				const d = dist2(G.p, F.p)
+				if (d < bd) {
+					bd = d
+					R = G
+				}
+			}
+		}
+		if (!R) return false
+		R.goal = [R.p[0], R.p[2]]
+		throwTo(pl, F, 2, t, R)
+		return true
+	}
 	function afterCatch(pl, F, t) {
+		// 人間が中継で受けたときも、投げる先を選ばせる
+		if (F.pid && !pl.ball.humanGo) {
+			askHumanThrow(pl, F, t)
+			return
+		}
+		pl.ball.humanGo = false
 		// 走者が塁に着いていて止まっているなら判断し直す
 		for (let i = 0; i < pl.runners.length; i++) {
 			const r = pl.runners[i]
@@ -9541,6 +9622,7 @@ const Play = (function () {
 		const pl = cur
 		if (!pl || pl.ended || pl.ball.state !== "held" || !pl.ball.holder || pl.ball.holder.pid !== pid || !pl.ball.waitHuman) return false
 		pl.ball.waitHuman = 0
+		pl.ball.humanGo = true
 		afterCatch(pl, pl.ball.holder, U.now())
 		return true
 	}
@@ -9739,6 +9821,7 @@ const Play = (function () {
 			returning = []
 		},
 		humanThrow: humanThrow,
+		humanThrowTo: humanThrowTo,
 		onBallLost: onBallLost,
 		abortAll: abortAll,
 		active: function () {

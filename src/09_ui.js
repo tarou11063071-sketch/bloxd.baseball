@@ -65,14 +65,21 @@ const UI = (function () {
 				{ id: "nosteal", icon: "hand", keycode: K.NO_STEAL, description: L(pid, "盗塁しない（走塁は自動）", "Don't steal (auto running)") },
 				menu,
 			]
+		const throwBtns = [
+			{ id: "throw1", icon: "1", keycode: "Digit1", description: L(pid, "一塁へ送球", "Throw to 1B") },
+			{ id: "throw2", icon: "2", keycode: "Digit2", description: L(pid, "二塁へ送球", "Throw to 2B") },
+			{ id: "throw3", icon: "3", keycode: "Digit3", description: L(pid, "三塁へ送球", "Throw to 3B") },
+			{ id: "throw4", icon: "house", keycode: "Digit4", description: L(pid, "本塁へ送球", "Throw home") },
+			{ id: "throw5", icon: "arrows-turn-to-dots", keycode: "Digit5", description: L(pid, "中継（カットマン）へ", "Throw to the cutoff man") },
+		]
 		if (role === "fielder" && Match.catcherHuman() === pid)
-			return [
+			return throwBtns.concat([
 				{ id: "signPitch", icon: "hand", keycode: K.NEXT, description: L(pid, "サイン: 球種を変える", "Sign: change pitch") },
 				{ id: "signLoc", icon: "crosshairs", keycode: K.AIM_UP, description: L(pid, "サイン: コースを変える", "Sign: change location") },
 				menu,
 				leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)"),
-			]
-		if (role === "fielder") return [menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")]
+			])
+		if (role === "fielder") return throwBtns.concat([menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")])
 		if (role === "mini")
 			return [
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },

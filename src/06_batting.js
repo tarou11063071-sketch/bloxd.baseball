@@ -108,7 +108,30 @@ const Batting = (function () {
 		if (batter === null || !Field.isReady()) return
 		const z = Field.zone()
 		const f = U.call("getPlayerFacingInfo", [batter], null)
-		if (f && f.dir && f.dir[2] > 0.05) {
+		if (f && f.dir && C.CAMERA === "fixed" && C.AIM_MODE === "cursor") {
+			// マウスカーソルの下の点を向く（playerFacing:"cursor"）。カメラ→その点の線がゾーン面と交わる所＝カーソル位置
+			const cam = Field.batterCamera(side(batter))
+			let o = f.camPos
+			if (!o) {
+				const pp = U.call("getPosition", [batter], null)
+				o = pp ? [pp[0], pp[1] + 1.6, pp[2]] : cam
+			}
+			const d = f.dir
+			let P
+			if (U.dist(o, cam) < 0.8) P = [o[0] + d[0] * 60, o[1] + d[1] * 60, o[2] + d[2] * 60]
+			else {
+				// 頭から見た方向 → 地面(または遠く)に当たる点を推定
+				let s = 120
+				const gt = Field.groundTop()
+				if (d[1] < -0.01) s = Math.min(s, (gt - o[1]) / d[1])
+				P = [o[0] + d[0] * s, o[1] + d[1] * s, o[2] + d[2] * s]
+			}
+			const dz = P[2] - cam[2]
+			if (dz > 0.5) {
+				const k = (z.z - cam[2]) / dz
+				lastAim = [cam[0] + (P[0] - cam[0]) * k, cam[1] + (P[1] - cam[1]) * k]
+			}
+		} else if (f && f.dir && f.dir[2] > 0.05) {
 			// fixed カメラ中は camPos が頭の位置を返すことがあるので、視線の起点はカメラ位置にそろえる
 			const o = C.CAMERA === "fixed" ? Field.batterCamera(side(batter)) : f.camPos
 			if (o) {
@@ -137,19 +160,18 @@ const Batting = (function () {
 		const z = Field.zone()
 		if (C.CAMERA === "fixed") {
 			const hm = Field.home()
-			U.call("setClientOption", [
-				pid,
-				"gameCamera",
-				{
+			const camOpt = {
 					mode: "fixed",
 					position: Field.batterCamera(side(pid)),
 					lookAt: [hm[0], hm[1] + 0.55, hm[2] + 5],
 					fov: C.CAM_FOV,
-					playerLook: { maxYaw: C.CAM_LOOK_YAW, maxPitch: C.CAM_LOOK_PITCH },
-					playerFacing: "camera",
+					// cursor: 画面は動かさず、マウスカーソルの位置にミートカーソルが付いてくる
+					playerLook: C.AIM_MODE === "cursor" ? undefined : { maxYaw: C.CAM_LOOK_YAW, maxPitch: C.CAM_LOOK_PITCH },
+					playerFacing: C.AIM_MODE === "cursor" ? "cursor" : "camera",
 					blendInMs: 300,
-				},
-			])
+				}
+			if (camOpt.playerLook === undefined) delete camOpt.playerLook
+			U.call("setClientOption", [pid, "gameCamera", camOpt])
 		} else {
 			U.call("setCameraDirection", [pid, [0, z.cy - (s[1] + 1.6), z.z - s[2]]])
 		}
