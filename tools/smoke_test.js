@@ -100,6 +100,7 @@ const api = {
 	updateMeshEntity: () => {},
 	setEntityRotation: () => {},
 	animateEntity: () => {},
+	checkValid: () => true,
 	setItemSlot: () => {},
 	getItemSlot: () => null,
 	setSelectedInventorySlotI: () => {},
@@ -204,14 +205,14 @@ assert(G("Field.getOrigin()") !== null, "最初のプレイヤーの足元を球
 for (let i = 0; i < 400 && G("Field.state()") !== "built"; i++) tick()
 assert(G("Field.state()") === "built", "球場の自動生成が完了（" + blocksSet + " ブロック設置）")
 assert(G("Field.isReady()"), "ストライクゾーン枠・ホームベース・CPU投手メッシュを配置")
-assert(lobbyDb.bb_lobby_built_v5 === lobbyDb.bb_field_built_v2, "ロビー（赤/青チームエリア・パッド）も自動生成済み")
+assert(lobbyDb.bb_lobby_built_v6 === lobbyDb.bb_field_built_v2, "ロビー（赤/青チームエリア・パッド）も自動生成済み")
 // 旧バージョンで球場だけ生成済みのワールド → ロビーだけ自動で作り直す
-lobbyDb.bb_lobby_built_v5 = ""
+lobbyDb.bb_lobby_built_v6 = ""
 const bs0 = blocksSet
 G("Field.setOrigin(Field.getOrigin(), false)")
 assert(G("Field.state()") === "building", "ロビー未生成なら球場はそのまま、ロビーだけ自動生成を開始")
 for (let i = 0; i < 400 && G("Field.state()") !== "built"; i++) tick()
-assert(G("Field.state()") === "built" && lobbyDb.bb_lobby_built_v5 === lobbyDb.bb_field_built_v2 && blocksSet - bs0 < 150000, "ロビーの自動再生成が完了（" + (blocksSet - bs0) + " ブロック）")
+assert(G("Field.state()") === "built" && lobbyDb.bb_lobby_built_v6 === lobbyDb.bb_field_built_v2 && blocksSet - bs0 < 150000, "ロビーの自動再生成が完了（" + (blocksSet - bs0) + " ブロック）")
 // サーバーに入り直しても（同じロビーDB）生成し直さない
 {
 	const bsA = blocksSet

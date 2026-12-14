@@ -87,7 +87,13 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
   ダグアウト奥の `Code Block`（`Field.codeBlockPos`、既存球場にも自動設置）をクリック or 横に立つと `UI.openBenchMenu` でミニゲーム選択。
 - 文言はすべて `L(pid, "日本語", "English")`。全員向けは `L_each(fn)`。言語は Profile.lang（/lang・[J]・ロビーの白パッド）。
 - 調子(1〜5)は連続成功で上がり、報酬倍率・打球初速・制球に影響（`CFG.CONDITION`）。
-- 原点 `origin` = ホームベース位置の **地面ブロック**。ホーム→センターが **+Z**、捕手から見て左(三塁/レフト)が **+X**。
+- 原点 `origin` = ホームベース位置の **地面ブロック**。ホーム→センターが **+Z**。Bloxd は +Z を向くと +X が右なので、
+  捕手から見て左(三塁/レフト)は **-X**（`CFG.FIELD.LEFT_X = -1`）。左右に関わる座標は必ず `Field.LX()` を掛ける
+  （角度 th は「レフト側が +」のまま。basePos/lineXZ/batterStand/polarOf/スコアボード/打球の横速度/変化の向き など）。
+- 捕手: `Field` が常設の捕手メッシュ（sitting ポーズ・`CFG.FIELD.CATCHER_*`）を出す。プレー中は隠して Play の立って動く捕手に交代、人間が捕手なら隠す。
+- 打った瞬間: 打席の打者そのものが走る（人間は本人を Play が動かし `enforceStand` はプレー中停止、NPC は打席メッシュを消して走るメッシュ1体）。
+  CPU投手はマウンドのメッシュ自身が P として動く。動いているメッシュには走るアニメーション（`animateEntity` ループ）。
+- `U.call` は NaN/Infinity・巨大値・長すぎる文字列の引数を送らない（"Argument too large" 対策）、同じ id の二重 `deleteEntity` もしない。
 - 原点は `CFG.FIELD.ORIGIN`、なければロビーDB、なければ「最初に入ったプレイヤーの足元（参加3秒後）」。`/buildfield` で作り直し、`/buildlobby` でロビーだけ作り直し（オーナーのみ）。ロビーは `DB_KEY_LOBBY` が古ければ自動で作り直す。
 - 投球軌道（`04_pitches.js` 冒頭のコメント参照）は p=1 で必ず目標点に到達する式。到達時間 = `TIME_K / 球速`。
 - 打撃判定: `e = クリック時刻 - 遅延補正 - 到達時刻`。|e|≤JUST でジャスト、≤HIT_WINDOW で当たり得る。

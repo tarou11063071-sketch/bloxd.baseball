@@ -21,6 +21,8 @@ const Field = (function () {
 	let meshIds = []
 	let meshesReady = false
 	let npcId = null
+	let catcherId = null // 常に見える捕手（しゃがみ＝sitting ポーズ）
+	let catcherShown = true
 	let lampCache = ""
 	let originWaitStarted = false
 	// 生成し終わったチャンクの記録（サーバーに入り直しても、終わった所は作り直さない）
@@ -62,9 +64,13 @@ const Field = (function () {
 		return [hx(), gt() + F.MOUND_HEIGHT, hz() + F.MOUND_DIST]
 	}
 	// hand: +1 = 右投げ, -1 = 左投げ。右投手は捕手から見て左(+X)側から投げる。
+	// 「捕手から見て左」を表すワールドX方向（+1 or -1）
+	function LX() {
+		return CFG.FIELD.LEFT_X === -1 ? -1 : 1
+	}
 	function releasePoint(hand) {
 		const m = moundTop()
-		return [m[0] + hand * CFG.PITCH.RELEASE_SIDE, m[1] + CFG.PITCH.RELEASE_HEIGHT, m[2] - CFG.PITCH.RELEASE_FORWARD]
+		return [m[0] + LX() * hand * CFG.PITCH.RELEASE_SIDE, m[1] + CFG.PITCH.RELEASE_HEIGHT, m[2] - CFG.PITCH.RELEASE_FORWARD]
 	}
 	function fenceDist(thDeg) {
 		const a = Math.abs(thDeg)
@@ -76,28 +82,28 @@ const Field = (function () {
 	}
 	// ホーム中心からの水平距離と角度（センター=0°, レフト側が +）
 	function polarOf(pos) {
-		const dx = pos[0] - hx()
+		const dx = (pos[0] - hx()) * LX()
 		const dz = pos[2] - hz()
 		return { r: Math.sqrt(dx * dx + dz * dz), th: U.rad2deg(Math.atan2(dx, dz)) }
 	}
 	// side: +1 = 右打席（捕手から見て左=+X側） / -1 = 左打席
 	function batterStand(side) {
-		return [hx() + (side || 1) * CFG.BAT.BOX_OFFSET_X, gt(), hz()]
+		return [hx() + LX() * (side || 1) * CFG.BAT.BOX_OFFSET_X, gt(), hz()]
 	}
 	// パワプロ視点カメラの位置（打者の少し後ろ・上）
 	function batterCamera(side) {
-		return [hx() + (side || 1) * 0.25, gt() + CFG.BAT.CAM_HEIGHT, hz() - CFG.BAT.CAM_BACK]
+		return [hx() + LX() * (side || 1) * 0.25, gt() + CFG.BAT.CAM_HEIGHT, hz() - CFG.BAT.CAM_BACK]
 	}
 	// ネクストバッターズサークル（三塁側=+1 / 一塁側=-1）
 	function onDeck(side) {
-		return [hx() + (side || 1) * 12, gt(), hz() - 6]
+		return [hx() + LX() * (side || 1) * 12, gt(), hz() - 6]
 	}
 	// 観戦席（三塁側=+1 / 一塁側=-1）の最上段中央
 	function standsSpot(side) {
 		const s = side || 1
 		const along = 8 + F.STANDS_LEN / 2
 		const perp = F.FOUL_W + F.STANDS_ROWS + 0.5
-		const x = s * (along * Math.SQRT1_2 + perp * Math.SQRT1_2)
+		const x = LX() * s * (along * Math.SQRT1_2 + perp * Math.SQRT1_2)
 		const z = along * Math.SQRT1_2 - perp * Math.SQRT1_2
 		return [origin[0] + Math.round(x) + 0.5, gt() + F.STANDS_ROWS, origin[2] + Math.round(z) + 0.5]
 	}
@@ -116,12 +122,12 @@ const Field = (function () {
 			[0, 2 * D],
 			[D, D],
 		][i]
-		return [origin[0] + b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
+		return [origin[0] + LX() * b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
 	}
 	// ファウルライン基準の座標（along=ホームからライン沿い, perp=ラインから外側）→ ホーム相対 dx,dz
 	function lineXZ(side, along, perp) {
 		const s = side || 1
-		return [s * (along + perp) * Math.SQRT1_2, (along - perp) * Math.SQRT1_2]
+		return [LX() * s * (along + perp) * Math.SQRT1_2, (along - perp) * Math.SQRT1_2]
 	}
 	// 攻撃中のベンチ＝ダグアウトの中（三塁側=+1 / 一塁側=-1）。床は1段掘り下げてある
 	function bench(side) {
@@ -139,7 +145,7 @@ const Field = (function () {
 	function inDugout(side, pos) {
 		if (!origin || !pos) return false
 		const D = CFG.FIELD.DUGOUT
-		const dx = pos[0] - origin[0] - 0.5,
+		const dx = (pos[0] - origin[0] - 0.5) * LX(),
 			dz = pos[2] - origin[2] - 0.5
 		const a = (side * dx + dz) * Math.SQRT1_2
 		const q = (side * dx - dz) * Math.SQRT1_2
@@ -765,7 +771,7 @@ const Field = (function () {
 	}
 	// 視点(ホーム)から見た 列c・行r → ワールド座標（ホームから見て左が +X）
 	function boardXY(c, r) {
-		return [origin[0] + 32 - c, boardTopY() - r]
+		return [origin[0] - LX() * (c - 32), boardTopY() - r]
 	}
 	function boardRect(c1, r1, c2, r2, block) {
 		const p1 = boardXY(c1, r1)
@@ -938,6 +944,25 @@ const Field = (function () {
 		npcId = id
 		placeNpc(false)
 		U.call("setTargetedPlayerSettingForEveryone", [id, "lockHeadToBody", true, true])
+		if (catcherId !== null) U.call("deleteEntity", [catcherId])
+		catcherId = null
+		const c = U.call("attemptCreateMeshEntity", ["Person", { size: CFG.FIELD.CATCHER_SIZE, pose: "sitting" }, "捕手 / C"], null)
+		if (c !== null && c !== undefined) {
+			catcherId = c
+			showCatcher(catcherShown)
+		}
+	}
+	// 捕手の定位置（ホームベースの真後ろ。打者視点のじゃまにならないよう低く・小さめ）
+	function catcherSpot() {
+		return [hx(), gt(), hz() - CFG.FIELD.CATCHER_BACK]
+	}
+	// プレー中は Play の動く捕手に任せるので隠す
+	function showCatcher(on) {
+		catcherShown = on
+		if (catcherId === null) return
+		const p = catcherSpot()
+		U.call("setPosition", [catcherId, p[0], on ? p[1] : p[1] - 6, p[2]])
+		U.call("setEntityRotation", [catcherId, 0, 0, 0]) // 投手(+Z)を向く
 	}
 	// aside=true で人間投手のじゃまにならない場所へよける
 	function placeNpc(aside) {
@@ -952,6 +977,8 @@ const Field = (function () {
 		meshIds = []
 		if (npcId !== null) U.call("deleteEntity", [npcId])
 		npcId = null
+		if (catcherId !== null) U.call("deleteEntity", [catcherId])
+		catcherId = null
 		meshesReady = false
 	}
 
@@ -992,6 +1019,8 @@ const Field = (function () {
 			state = "building"
 			loadDone("lobby", forceRebuild)
 			plan = lobbySteps()
+			plan.push(buildScoreboard) // 左右の向きを直したスコアボードを描き直す
+			scoreCache = ""
 			planIdx = 0
 			U.call("broadcastMessage", ["⚾ ロビーを自動生成しています…（赤/青チームエリア・ミニゲームのパッド）", { color: "#ffd84a" }])
 		} else {
@@ -1134,6 +1163,7 @@ const Field = (function () {
 	}
 
 	return {
+		LX: LX,
 		init: init,
 		tick: tick,
 		onPlayerJoin: onPlayerJoin,
@@ -1181,6 +1211,14 @@ const Field = (function () {
 		bbox: bbox,
 		setLamps: setLamps,
 		placeNpc: placeNpc,
+		showCatcher: showCatcher,
+		catcherSpot: catcherSpot,
+		npcMesh: function () {
+			return npcId
+		},
+		catcherMesh: function () {
+			return catcherId
+		},
 		knownMeshIds: function () {
 			return npcId !== null ? meshIds.concat([npcId]) : meshIds.slice()
 		},

@@ -189,7 +189,7 @@ const Pitches = (function () {
 		}
 		// 右投手のスライダー方向(グラブ側)は捕手から見て右 = -X
 		const bs = CFG.PITCH.BREAK_SCALE
-		const brk = [-h * hand * bs, v * bs, 0]
+		const brk = [-h * hand * bs * (CFG.FIELD.LEFT_X === -1 ? -1 : 1), v * bs, 0]
 		const P0 = opts.release.slice()
 		const P1 = opts.target.slice()
 		const Q1 = U.sub(P1, brk)

@@ -426,13 +426,20 @@ const Match = (function () {
 				}
 			}
 			const a = U.deg2rad(ang)
-			return [hm[0] + dist * Math.sin(a), hm[1], hm[2] + dist * Math.cos(a)]
+			return [hm[0] + Field.LX() * dist * Math.sin(a), hm[1], hm[2] + dist * Math.cos(a)]
 		}
 		return hm
 	}
 	// 打者ごとに NPC 野手を守備位置へ（メッシュを動かすだけ）
 	function positionFielders() {
 		Play.clearReturning()
+		// 捕手が人間なら常設の捕手メッシュは隠す（二重に見えないように）
+		let humanC = false
+		if (active() && teams) {
+			const ms = teams[fk()].members
+			for (let i = 0; i < ms.length; i++) if (ms[i].pos === "C" && ms[i].pid !== null && online(ms[i].pid)) humanC = true
+		}
+		Field.showCatcher(!humanC)
 		for (const pos in fielderMeshPos) {
 			const p = fielderSpot(pos)
 			U.call("setPosition", [fielderMeshPos[pos], p[0], p[1], p[2]])
@@ -1193,7 +1200,10 @@ const Match = (function () {
 			.map(function (m) {
 				return m.pid
 			})
-		return { fielders: fielders, runners: runners, batter: { ref: { m: cur }, m: cur, pid: null, speed: abilEffM(cur, "speed"), name: cur.nja }, outs: outs, cams: cams }
+		// 打った瞬間、打席の打者そのものが走る（人間は本人、NPC は打席のメッシュを消して走るメッシュ1体だけにする）
+		hideNpcBatter()
+		const bpid = cur.pid !== null && online(cur.pid) ? cur.pid : null
+		return { fielders: fielders, runners: runners, batter: { ref: { m: cur }, m: cur, pid: bpid, speed: abilEffM(cur, "speed"), name: cur.nja }, outs: outs, cams: cams }
 	}
 	// プレーの結果を試合に反映（アウト・得点・塁・成績）
 	function applyPlay(s, res, bm, pp) {
@@ -1495,6 +1505,7 @@ const Match = (function () {
 	}
 	function cleanup() {
 		Play.abortAll()
+		Field.showCatcher(true)
 		Pitching.abort()
 		const h = Pitching.human()
 		if (h !== null) {

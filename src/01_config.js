@@ -11,6 +11,10 @@ const CFG = {
 
 	// ---------------- 球場 ----------------
 	FIELD: {
+		// 捕手から見て左(三塁/レフト)が +X なら 1、-X なら -1。Bloxd は +Z を向くと +X が右なので -1
+		LEFT_X: -1,
+		CATCHER_BACK: 1.5, // 捕手メッシュ: ホームベースから後ろへの距離
+		CATCHER_SIZE: 0.9,
 		// null: 最初に入ったプレイヤーの足元(参加3秒後)をホームベースにして自動生成。
 		// [x, y, z] を入れるとその地面ブロックをホームベース位置として生成する。
 		ORIGIN: null,
@@ -20,7 +24,7 @@ const CFG = {
 		DB_KEY_BUILT_OLD: ["bb_field_built_v1"], // 旧サイズの球場が建っていたら外側の古いフェンス等を片付ける
 		DB_KEY_CHUNKS: "bb_field_chunks_v2", // 生成し終わったチャンク（途中で抜けても次回は続きから）
 		PLAYER_KEY_ORIGIN: "bb_field_origin_hint", // ロビーDBが空のときの予備（プレイヤーDBに球場位置を覚えておく）
-		DB_KEY_LOBBY: "bb_lobby_built_v5", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
+		DB_KEY_LOBBY: "bb_lobby_built_v6", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
 
 		MOUND_DIST: 18.44, // ホーム→投手板（公認野球規則 18.44m）
 		MOUND_R: 2.7, // マウンド半径（直径5.48m）

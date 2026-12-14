@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-14T08:20:46.209Z
+// Built: 2026-12-14T08:30:44.159Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -84,18 +84,63 @@ const U = (function () {
 	}
 
 	// api[name](...args) を try/catch で包む。失敗時は fallback を返す。
+	// 引数の安全チェック：NaN/Infinity・極端に大きい数値・長すぎる文字列は送らない
+	// （エンジン側で "Argument too large" になり tick ごと落ちるのを防ぐ）
+	function badArg(v, depth) {
+		if (typeof v === "number") return !isFinite(v) || Math.abs(v) > 3e7
+		if (typeof v === "string") return v.length > 30000
+		if (depth < 3 && v && typeof v === "object") {
+			if (Array.isArray(v)) {
+				if (v.length > 5000) return true
+				for (let i = 0; i < v.length; i++) if (badArg(v[i], depth + 1)) return true
+			} else {
+				for (const k in v) if (badArg(v[k], depth + 1)) return true
+			}
+		}
+		return false
+	}
+	// 削除済みのエンティティを二重に deleteEntity しない
+	const deletedIds = {}
+	let deletedN = 0
 	function call(name, args, fallback) {
 		try {
+			if (name === "deleteEntity" || name === "deleteMeshEntity") {
+				const id = args[0]
+				if (id === null || id === undefined) return fallback
+				if (deletedIds[id]) return fallback
+				deletedIds[id] = true
+				if (++deletedN > 4000) {
+					for (const k in deletedIds) delete deletedIds[k]
+					deletedN = 0
+				}
+			} else if (name !== "setLobbyDbValue" && name !== "setPlayerDbValue") {
+				for (let i = 0; i < args.length; i++)
+					if (badArg(args[i], 0)) {
+						warn("api." + name, "skipped bad argument")
+						return fallback
+					}
+			}
 			const fn = api[name]
 			if (typeof fn !== "function") {
 				warn("api." + name, "not available")
 				return fallback
 			}
-			return fn.apply(api, args)
+			const r = fn.apply(api, args)
+			if (name.indexOf("reate") !== -1 && (typeof r === "string" || typeof r === "number")) created(r)
+			return r
 		} catch (e) {
 			warn("api." + name, e)
 			return fallback
 		}
+	}
+
+	// 作り直したメッシュが同じ id を再利用しても消せるように
+	function created(id) {
+		if (id !== null && id !== undefined && deletedIds[id]) {
+			delete deletedIds[id]
+			deletedN--
+		}
+		return id
 	}
 
 	// ---------------- タイマー（tick 駆動） ----------------
@@ -224,6 +269,10 @@ const CFG = {
 
 	// ---------------- 球場 ----------------
 	FIELD: {
+		// 捕手から見て左(三塁/レフト)が +X なら 1、-X なら -1。Bloxd は +Z を向くと +X が右なので -1
+		LEFT_X: -1,
+		CATCHER_BACK: 1.5, // 捕手メッシュ: ホームベースから後ろへの距離
+		CATCHER_SIZE: 0.9,
 		// null: 最初に入ったプレイヤーの足元(参加3秒後)をホームベースにして自動生成。
 		// [x, y, z] を入れるとその地面ブロックをホームベース位置として生成する。
 		ORIGIN: null,
@@ -233,7 +282,7 @@ const CFG = {
 		DB_KEY_BUILT_OLD: ["bb_field_built_v1"], // 旧サイズの球場が建っていたら外側の古いフェンス等を片付ける
 		DB_KEY_CHUNKS: "bb_field_chunks_v2", // 生成し終わったチャンク（途中で抜けても次回は続きから）
 		PLAYER_KEY_ORIGIN: "bb_field_origin_hint", // ロビーDBが空のときの予備（プレイヤーDBに球場位置を覚えておく）
-		DB_KEY_LOBBY: "bb_lobby_built_v5", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
+		DB_KEY_LOBBY: "bb_lobby_built_v6", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
 
 		MOUND_DIST: 18.44, // ホーム→投手板（公認野球規則 18.44m）
 		MOUND_R: 2.7, // マウンド半径（直径5.48m）
@@ -620,6 +669,8 @@ const Field = (function () {
 	let meshIds = []
 	let meshesReady = false
 	let npcId = null
+	let catcherId = null // 常に見える捕手（しゃがみ＝sitting ポーズ）
+	let catcherShown = true
 	let lampCache = ""
 	let originWaitStarted = false
 	// 生成し終わったチャンクの記録（サーバーに入り直しても、終わった所は作り直さない）
@@ -661,9 +712,13 @@ const Field = (function () {
 		return [hx(), gt() + F.MOUND_HEIGHT, hz() + F.MOUND_DIST]
 	}
 	// hand: +1 = 右投げ, -1 = 左投げ。右投手は捕手から見て左(+X)側から投げる。
+	// 「捕手から見て左」を表すワールドX方向（+1 or -1）
+	function LX() {
+		return CFG.FIELD.LEFT_X === -1 ? -1 : 1
+	}
 	function releasePoint(hand) {
 		const m = moundTop()
-		return [m[0] + hand * CFG.PITCH.RELEASE_SIDE, m[1] + CFG.PITCH.RELEASE_HEIGHT, m[2] - CFG.PITCH.RELEASE_FORWARD]
+		return [m[0] + LX() * hand * CFG.PITCH.RELEASE_SIDE, m[1] + CFG.PITCH.RELEASE_HEIGHT, m[2] - CFG.PITCH.RELEASE_FORWARD]
 	}
 	function fenceDist(thDeg) {
 		const a = Math.abs(thDeg)
@@ -675,28 +730,28 @@ const Field = (function () {
 	}
 	// ホーム中心からの水平距離と角度（センター=0°, レフト側が +）
 	function polarOf(pos) {
-		const dx = pos[0] - hx()
+		const dx = (pos[0] - hx()) * LX()
 		const dz = pos[2] - hz()
 		return { r: Math.sqrt(dx * dx + dz * dz), th: U.rad2deg(Math.atan2(dx, dz)) }
 	}
 	// side: +1 = 右打席（捕手から見て左=+X側） / -1 = 左打席
 	function batterStand(side) {
-		return [hx() + (side || 1) * CFG.BAT.BOX_OFFSET_X, gt(), hz()]
+		return [hx() + LX() * (side || 1) * CFG.BAT.BOX_OFFSET_X, gt(), hz()]
 	}
 	// パワプロ視点カメラの位置（打者の少し後ろ・上）
 	function batterCamera(side) {
-		return [hx() + (side || 1) * 0.25, gt() + CFG.BAT.CAM_HEIGHT, hz() - CFG.BAT.CAM_BACK]
+		return [hx() + LX() * (side || 1) * 0.25, gt() + CFG.BAT.CAM_HEIGHT, hz() - CFG.BAT.CAM_BACK]
 	}
 	// ネクストバッターズサークル（三塁側=+1 / 一塁側=-1）
 	function onDeck(side) {
-		return [hx() + (side || 1) * 12, gt(), hz() - 6]
+		return [hx() + LX() * (side || 1) * 12, gt(), hz() - 6]
 	}
 	// 観戦席（三塁側=+1 / 一塁側=-1）の最上段中央
 	function standsSpot(side) {
 		const s = side || 1
 		const along = 8 + F.STANDS_LEN / 2
 		const perp = F.FOUL_W + F.STANDS_ROWS + 0.5
-		const x = s * (along * Math.SQRT1_2 + perp * Math.SQRT1_2)
+		const x = LX() * s * (along * Math.SQRT1_2 + perp * Math.SQRT1_2)
 		const z = along * Math.SQRT1_2 - perp * Math.SQRT1_2
 		return [origin[0] + Math.round(x) + 0.5, gt() + F.STANDS_ROWS, origin[2] + Math.round(z) + 0.5]
 	}
@@ -715,12 +770,12 @@ const Field = (function () {
 			[0, 2 * D],
 			[D, D],
 		][i]
-		return [origin[0] + b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
+		return [origin[0] + LX() * b[0] + 0.5, gt(), origin[2] + b[1] + 0.5]
 	}
 	// ファウルライン基準の座標（along=ホームからライン沿い, perp=ラインから外側）→ ホーム相対 dx,dz
 	function lineXZ(side, along, perp) {
 		const s = side || 1
-		return [s * (along + perp) * Math.SQRT1_2, (along - perp) * Math.SQRT1_2]
+		return [LX() * s * (along + perp) * Math.SQRT1_2, (along - perp) * Math.SQRT1_2]
 	}
 	// 攻撃中のベンチ＝ダグアウトの中（三塁側=+1 / 一塁側=-1）。床は1段掘り下げてある
 	function bench(side) {
@@ -738,7 +793,7 @@ const Field = (function () {
 	function inDugout(side, pos) {
 		if (!origin || !pos) return false
 		const D = CFG.FIELD.DUGOUT
-		const dx = pos[0] - origin[0] - 0.5,
+		const dx = (pos[0] - origin[0] - 0.5) * LX(),
 			dz = pos[2] - origin[2] - 0.5
 		const a = (side * dx + dz) * Math.SQRT1_2
 		const q = (side * dx - dz) * Math.SQRT1_2
@@ -1364,7 +1419,7 @@ const Field = (function () {
 	}
 	// 視点(ホーム)から見た 列c・行r → ワールド座標（ホームから見て左が +X）
 	function boardXY(c, r) {
-		return [origin[0] + 32 - c, boardTopY() - r]
+		return [origin[0] - LX() * (c - 32), boardTopY() - r]
 	}
 	function boardRect(c1, r1, c2, r2, block) {
 		const p1 = boardXY(c1, r1)
@@ -1537,6 +1592,25 @@ const Field = (function () {
 		npcId = id
 		placeNpc(false)
 		U.call("setTargetedPlayerSettingForEveryone", [id, "lockHeadToBody", true, true])
+		if (catcherId !== null) U.call("deleteEntity", [catcherId])
+		catcherId = null
+		const c = U.call("attemptCreateMeshEntity", ["Person", { size: CFG.FIELD.CATCHER_SIZE, pose: "sitting" }, "捕手 / C"], null)
+		if (c !== null && c !== undefined) {
+			catcherId = c
+			showCatcher(catcherShown)
+		}
+	}
+	// 捕手の定位置（ホームベースの真後ろ。打者視点のじゃまにならないよう低く・小さめ）
+	function catcherSpot() {
+		return [hx(), gt(), hz() - CFG.FIELD.CATCHER_BACK]
+	}
+	// プレー中は Play の動く捕手に任せるので隠す
+	function showCatcher(on) {
+		catcherShown = on
+		if (catcherId === null) return
+		const p = catcherSpot()
+		U.call("setPosition", [catcherId, p[0], on ? p[1] : p[1] - 6, p[2]])
+		U.call("setEntityRotation", [catcherId, 0, 0, 0]) // 投手(+Z)を向く
 	}
 	// aside=true で人間投手のじゃまにならない場所へよける
 	function placeNpc(aside) {
@@ -1551,6 +1625,8 @@ const Field = (function () {
 		meshIds = []
 		if (npcId !== null) U.call("deleteEntity", [npcId])
 		npcId = null
+		if (catcherId !== null) U.call("deleteEntity", [catcherId])
+		catcherId = null
 		meshesReady = false
 	}
 
@@ -1591,6 +1667,8 @@ const Field = (function () {
 			state = "building"
 			loadDone("lobby", forceRebuild)
 			plan = lobbySteps()
+			plan.push(buildScoreboard) // 左右の向きを直したスコアボードを描き直す
+			scoreCache = ""
 			planIdx = 0
 			U.call("broadcastMessage", ["⚾ ロビーを自動生成しています…（赤/青チームエリア・ミニゲームのパッド）", { color: "#ffd84a" }])
 		} else {
@@ -1733,6 +1811,7 @@ const Field = (function () {
 	}
 
 	return {
+		LX: LX,
 		init: init,
 		tick: tick,
 		onPlayerJoin: onPlayerJoin,
@@ -1780,6 +1859,14 @@ const Field = (function () {
 		bbox: bbox,
 		setLamps: setLamps,
 		placeNpc: placeNpc,
+		showCatcher: showCatcher,
+		catcherSpot: catcherSpot,
+		npcMesh: function () {
+			return npcId
+		},
+		catcherMesh: function () {
+			return catcherId
+		},
 		knownMeshIds: function () {
 			return npcId !== null ? meshIds.concat([npcId]) : meshIds.slice()
 		},
@@ -1864,6 +1951,7 @@ const Balls = (function () {
 	}
 
 	function move(rec, p) {
+		if (!(isFinite(p[0]) && isFinite(p[1]) && isFinite(p[2])) || Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]) > 3e7) return
 		rec.prev = rec.pos
 		rec.pos = p
 		try {
@@ -2236,7 +2324,7 @@ const Pitches = (function () {
 		}
 		// 右投手のスライダー方向(グラブ側)は捕手から見て右 = -X
 		const bs = CFG.PITCH.BREAK_SCALE
-		const brk = [-h * hand * bs, v * bs, 0]
+		const brk = [-h * hand * bs * (CFG.FIELD.LEFT_X === -1 ? -1 : 1), v * bs, 0]
 		const P0 = opts.release.slice()
 		const P1 = opts.target.slice()
 		const Q1 = U.sub(P1, brk)
@@ -2760,7 +2848,7 @@ const Batting = (function () {
 		for (let i = 0; i < cursorIds.length; i++) {
 			if (cursorIds[i] === null) continue
 			try {
-				api.setPosition(cursorIds[i], x + off[i][0], y + off[i][1] + CFG.MESH_Y_OFFSET, z - 0.02)
+				if (isFinite(x) && isFinite(y) && isFinite(z)) api.setPosition(cursorIds[i], x + off[i][0], y + off[i][1] + CFG.MESH_Y_OFFSET, z - 0.02)
 			} catch (e) {
 				U.warn("cursor", e)
 			}
@@ -2848,7 +2936,7 @@ const Batting = (function () {
 		U.call("setClientOption", [pid, "crosshairText", ""])
 	}
 	function enforceStand() {
-		if (batter === null) return
+		if (batter === null || Play.active()) return
 		const p = U.call("getPosition", [batter], null)
 		const s = standPos(batter)
 		if (p && U.dist(p, s) > 0.6) U.call("setPosition", [batter, s[0], s[1], s[2]])
@@ -2924,7 +3012,7 @@ const Batting = (function () {
 		la += pid ? Profile.abilEff(pid, "traj") : 0 // 能力「弾道」
 		la = U.clamp(la, -20, 75)
 		const sign = hand(pid) === "R" ? 1 : -1 // 右打者の引っ張り = レフト(+X)
-		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * -6 * sign + U.rand(-4, 4)
+		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * Field.LX() * -6 * sign + U.rand(-4, 4)
 		if (pid && Profile.hasSkill(pid, "wide") && spray * sign < -5) v *= 1.07 // 特殊能力「広角打法」
 		let tip = false
 		if (q < 0.12 && Math.random() < 0.5) tip = true // ファウルチップ
@@ -2936,7 +3024,7 @@ const Batting = (function () {
 		const lr = U.deg2rad(la),
 			sr = U.deg2rad(spray)
 		const vh = v * Math.cos(lr)
-		const vel = [vh * Math.sin(sr), v * Math.sin(lr), vh * Math.cos(sr)]
+		const vel = [Field.LX() * vh * Math.sin(sr), v * Math.sin(lr), vh * Math.cos(sr)]
 		active = {
 			rec: rec,
 			pid: pid,
@@ -3062,7 +3150,7 @@ const Batting = (function () {
 	// 着弾点から簡易守備判定
 	function fielderPos(f) {
 		const a = U.deg2rad(f.angle)
-		return [f.dist * Math.sin(a), f.dist * Math.cos(a)]
+		return [Field.LX() * f.dist * Math.sin(a), f.dist * Math.cos(a)]
 	}
 	function fname(f, pid) {
 		return L(pid, f.name, f.en)
@@ -6881,13 +6969,20 @@ const Match = (function () {
 				}
 			}
 			const a = U.deg2rad(ang)
-			return [hm[0] + dist * Math.sin(a), hm[1], hm[2] + dist * Math.cos(a)]
+			return [hm[0] + Field.LX() * dist * Math.sin(a), hm[1], hm[2] + dist * Math.cos(a)]
 		}
 		return hm
 	}
 	// 打者ごとに NPC 野手を守備位置へ（メッシュを動かすだけ）
 	function positionFielders() {
 		Play.clearReturning()
+		// 捕手が人間なら常設の捕手メッシュは隠す（二重に見えないように）
+		let humanC = false
+		if (active() && teams) {
+			const ms = teams[fk()].members
+			for (let i = 0; i < ms.length; i++) if (ms[i].pos === "C" && ms[i].pid !== null && online(ms[i].pid)) humanC = true
+		}
+		Field.showCatcher(!humanC)
 		for (const pos in fielderMeshPos) {
 			const p = fielderSpot(pos)
 			U.call("setPosition", [fielderMeshPos[pos], p[0], p[1], p[2]])
@@ -7648,7 +7743,10 @@ const Match = (function () {
 			.map(function (m) {
 				return m.pid
 			})
-		return { fielders: fielders, runners: runners, batter: { ref: { m: cur }, m: cur, pid: null, speed: abilEffM(cur, "speed"), name: cur.nja }, outs: outs, cams: cams }
+		// 打った瞬間、打席の打者そのものが走る（人間は本人、NPC は打席のメッシュを消して走るメッシュ1体だけにする）
+		hideNpcBatter()
+		const bpid = cur.pid !== null && online(cur.pid) ? cur.pid : null
+		return { fielders: fielders, runners: runners, batter: { ref: { m: cur }, m: cur, pid: bpid, speed: abilEffM(cur, "speed"), name: cur.nja }, outs: outs, cams: cams }
 	}
 	// プレーの結果を試合に反映（アウト・得点・塁・成績）
 	function applyPlay(s, res, bm, pp) {
@@ -7950,6 +8048,7 @@ const Match = (function () {
 	}
 	function cleanup() {
 		Play.abortAll()
+		Field.showCatcher(true)
 		Pitching.abort()
 		const h = Pitching.human()
 		if (h !== null) {
@@ -8256,7 +8355,7 @@ const Bats = (function () {
 	function attachNpc(key, personId, stand, side) {
 		detach(key)
 		const s = side || 1
-		const hand = [stand[0] - 0.18 * s, stand[1] + 1.05, stand[2] - 0.12]
+		const hand = [stand[0] - Field.LX() * 0.18 * s, stand[1] + 1.05, stand[2] - 0.12]
 		const bat = U.call(
 			"attemptCreateMeshEntity",
 			["Box", { width: C.WIDTH, height: C.WIDTH, depth: C.LEN, diffuseColor: C.COLOR, emissiveColor: C.EMISSIVE, meshOffset: [0, 0, 0], hideDist: 90 }, ""],
@@ -8282,7 +8381,7 @@ const Bats = (function () {
 		else if (f < 0.55) tilt = 0.95 - (f / 0.55) * 0.9
 		else tilt = 0.05 + ((f - 0.55) / 0.45) * 0.75
 		const ct = Math.cos(tilt)
-		return [side * ct * Math.sin(yaw), Math.sin(tilt), ct * Math.cos(yaw)]
+		return [Field.LX() * side * ct * Math.sin(yaw), Math.sin(tilt), ct * Math.cos(yaw)]
 	}
 	function pose(n, f) {
 		if (n.bat === null) return
@@ -8557,7 +8656,7 @@ const Play = (function () {
 		return {
 			fielders: out,
 			runners: [],
-			batter: { m: null, pid: null, speed: Profile.eff("speed", 2), name: "" },
+			batter: { m: null, pid: s && s.pid ? s.pid : null, speed: s && s.pid ? Profile.abilEff(s.pid, "speed") : Profile.eff("speed", 2), name: "" },
 			outs: 0,
 			cams: [],
 		}
@@ -8570,7 +8669,7 @@ const Play = (function () {
 		for (let i = 0; i < fs.length; i++) {
 			if (fs[i].pos !== pos) continue
 			const a = U.deg2rad(fs[i].angle)
-			return [hm[0] + fs[i].dist * Math.sin(a), hm[1], hm[2] + fs[i].dist * Math.cos(a)]
+			return [hm[0] + Field.LX() * fs[i].dist * Math.sin(a), hm[1], hm[2] + fs[i].dist * Math.cos(a)]
 		}
 		return hm
 	}
@@ -8590,7 +8689,7 @@ const Play = (function () {
 	function mkRunner(pl, info, start, isBatter) {
 		const r = { aggr: U.rand(0.88, 1.12), runT: 0, m: info.m, ref: info.ref || null, pid: info.pid || null, speed: info.speed, start: start, prog: start, target: start, state: "run", batter: isBatter, forced: false, steal: !!info.steal, mesh: null, tagged: false, mustReturn: false, delay: isBatter ? PC.RUN_START_S : 0, name: info.name || "" }
 		// 人間の打者走者・NPC走者はメッシュで走らせる（人間の塁上走者は本人を動かす）
-		if (isBatter || !r.pid) r.mesh = mkPerson(runnerPos(start), r.name)
+		if (!r.pid) r.mesh = mkPerson(runnerPos(start), r.name)
 		if (!isBatter && !r.pid && info.mesh) {
 			U.call("deleteEntity", [info.mesh]) // 塁上に立っていた NPC 走者メッシュは走るメッシュに置き換え
 		}
@@ -8917,7 +9016,7 @@ const Play = (function () {
 			const th = B.thr
 			if (t < th.t0) bp = th.from.slice()
 			else {
-				const f = U.clamp((t - th.t0) / (th.t1 - th.t0), 0, 1)
+				const f = U.clamp((t - th.t0) / Math.max(0.05, th.t1 - th.t0), 0, 1)
 				bp = [th.from[0] + (th.to[0] - th.from[0]) * f, th.from[1] + (th.to[1] - th.from[1]) * f + Math.sin(Math.PI * f) * th.h, th.from[2] + (th.to[2] - th.from[2]) * f]
 				if (f >= 1) receive(pl, t)
 			}
@@ -8982,12 +9081,16 @@ const Play = (function () {
 		if (!F.started && (t - pl.t0) / 1000 < F.react) return
 		F.started = true
 		if (F.downUntil && t < F.downUntil) return
-		if (!F.goal) return
+		if (!F.goal) {
+			setRun(F.mesh, false)
+			return
+		}
 		const dx = F.goal[0] - F.p[0],
 			dz = F.goal[1] - F.p[2]
 		const d = Math.sqrt(dx * dx + dz * dz)
 		if (d < 0.05) {
 			F.runT = 0
+			setRun(F.mesh, false)
 			// 止まっている野手はボールの方を向く
 			if (F.mesh !== null && F.mesh !== undefined && t - (F.rotAt || 0) > 300 && pl.ballPos) {
 				F.rotAt = t
@@ -9000,11 +9103,37 @@ const Play = (function () {
 		F.p = [F.p[0] + (dx / d) * step, Field.groundTop(), F.p[2] + (dz / d) * step]
 		if (F.mesh !== null && F.mesh !== undefined) {
 			U.call("setPosition", [F.mesh, F.p[0], F.p[1], F.p[2]])
+			setRun(F.mesh, step > 0.02)
 			if (t - (F.rotAt || 0) > 250) {
 				F.rotAt = t
 				U.call("setEntityRotation", [F.mesh, 0, Math.atan2(dx, dz), 0])
 			}
 		} else if (F.pid) U.call("setPosition", [F.pid, F.p[0], F.p[1], F.p[2]])
+	}
+
+	// ---------------- 走るアニメーション（脚と腕を振る） ----------------
+	const animOn = {}
+	const RUN_ANIM = {
+		animationDurationMs: 420,
+		loop: true,
+		nodeAnimations: {
+			LegRightMesh: { timeline: [{ timeFraction: 0, rotation: [0.9, 0, 0] }, { timeFraction: 0.5, rotation: [-0.9, 0, 0] }, { timeFraction: 1, rotation: [0.9, 0, 0] }] },
+			LegLeftMesh: { timeline: [{ timeFraction: 0, rotation: [-0.9, 0, 0] }, { timeFraction: 0.5, rotation: [0.9, 0, 0] }, { timeFraction: 1, rotation: [-0.9, 0, 0] }] },
+			ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [-0.8, 0, 0] }, { timeFraction: 0.5, rotation: [0.8, 0, 0] }, { timeFraction: 1, rotation: [-0.8, 0, 0] }] },
+			ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [0.8, 0, 0] }, { timeFraction: 0.5, rotation: [-0.8, 0, 0] }, { timeFraction: 1, rotation: [0.8, 0, 0] }] },
+			TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0.15, 0, 0] }, { timeFraction: 1, rotation: [0.15, 0, 0] }] },
+		},
+	}
+	function setRun(id, on) {
+		if (id === null || id === undefined) return
+		if (!!animOn[id] === on) return
+		if (on) animOn[id] = true
+		else delete animOn[id]
+		U.call("animateEntity", [id, on ? RUN_ANIM : null, 0, 1])
+	}
+	function stopAllRun() {
+		for (const id in animOn) U.call("animateEntity", [id, null, 0, 1])
+		for (const k in animOn) delete animOn[k]
 	}
 
 	function tryField(pl, bp, t) {
@@ -9230,7 +9359,18 @@ const Play = (function () {
 	}
 	function placeRunner(r) {
 		const p = runnerPos(r.prog)
-		if (r.mesh !== null) U.call("setPosition", [r.mesh, p[0], p[1], p[2]])
+		if (r.mesh !== null) {
+			const moved = r.lastP ? Math.abs(r.lastP[0] - p[0]) + Math.abs(r.lastP[2] - p[2]) > 0.02 : false
+			r.lastP = p
+			setRun(r.mesh, moved)
+			// 進む方向を向く
+			if (moved && U.now() - (r.rotAt || 0) > 250) {
+				r.rotAt = U.now()
+				const q = runnerPos(r.target)
+				if (Math.abs(q[0] - p[0]) + Math.abs(q[2] - p[2]) > 0.1) U.call("setEntityRotation", [r.mesh, 0, Math.atan2(q[0] - p[0], q[2] - p[2]), 0])
+			}
+			U.call("setPosition", [r.mesh, p[0], p[1], p[2]])
+		}
 		else if (r.pid) U.call("setPosition", [r.pid, p[0], p[1] + 0.1, p[2]])
 	}
 	function score(pl, r, t) {
@@ -9360,6 +9500,7 @@ const Play = (function () {
 	}
 	let returning = [] // プレー後に守備位置へ歩いて戻る野手 {mesh, p, home, until}
 	function cleanupMeshes(pl) {
+		for (let i = 0; i < tmpMeshes.length; i++) delete animOn[tmpMeshes[i]]
 		for (let i = 0; i < tmpMeshes.length; i++) U.call("deleteEntity", [tmpMeshes[i]])
 		tmpMeshes = []
 		// 試合の野手メッシュは定位置へ走って戻る
@@ -9370,6 +9511,7 @@ const Play = (function () {
 			} else if (F.pid && F.mode === "A") U.call("setPosition", [F.pid, F.home[0], F.home[1], F.home[2]]) // 自動で動かした人間は守備位置へ戻す
 		}
 		if (pl.restoreNpc) Field.placeNpc(false)
+		if (pl.restoreCatcher) Field.showCatcher(true)
 	}
 	// 打球が外部要因で消えた
 	function onBallLost(s) {
@@ -9394,6 +9536,7 @@ const Play = (function () {
 				dz = R.home[2] - R.p[2]
 			const d = Math.sqrt(dx * dx + dz * dz)
 			const done = d < 0.2 || t >= R.until || Pitching.getLive() !== null
+			setRun(R.mesh, !done)
 			if (done) {
 				U.call("setPosition", [R.mesh, R.home[0], R.home[1], R.home[2]])
 				U.call("setEntityRotation", [R.mesh, 0, Math.PI, 0])
@@ -9423,17 +9566,28 @@ const Play = (function () {
 		start: function (s) {
 			const ok = start(s)
 			if (ok) {
-				ensureMeshes(s.play)
-				if (Pitching.human() === null) {
-					Field.placeNpc(true) // CPU投手メッシュは動かせないので脇へ（P は一時メッシュで動く）
-					s.play.restoreNpc = true
+				// マウンドの CPU 投手メッシュそのものを投手(P)として動かす（脇へよけて別メッシュを出さない）
+				const npc = Field.npcMesh()
+				if (Pitching.human() === null && npc !== null) {
+					for (let f = 0; f < s.play.fielders.length; f++) {
+						const F = s.play.fielders[f]
+						if (F.pos === "P" && !F.pid && (F.mesh === null || F.mesh === undefined)) {
+							F.mesh = npc
+							F.needMesh = false
+						}
+					}
 				}
+				// 常設の捕手はプレー中だけ隠し、立って動く捕手に入れ替える
+				Field.showCatcher(false)
+				s.play.restoreCatcher = true
+				ensureMeshes(s.play)
 			}
 			return ok
 		},
 		ballTick: ballTick,
 		tick: tick,
 		clearReturning: function () {
+			for (let i = 0; i < returning.length; i++) setRun(returning[i].mesh, false)
 			returning = []
 		},
 		humanThrow: humanThrow,

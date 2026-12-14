@@ -76,18 +76,63 @@ const U = (function () {
 	}
 
 	// api[name](...args) を try/catch で包む。失敗時は fallback を返す。
+	// 引数の安全チェック：NaN/Infinity・極端に大きい数値・長すぎる文字列は送らない
+	// （エンジン側で "Argument too large" になり tick ごと落ちるのを防ぐ）
+	function badArg(v, depth) {
+		if (typeof v === "number") return !isFinite(v) || Math.abs(v) > 3e7
+		if (typeof v === "string") return v.length > 30000
+		if (depth < 3 && v && typeof v === "object") {
+			if (Array.isArray(v)) {
+				if (v.length > 5000) return true
+				for (let i = 0; i < v.length; i++) if (badArg(v[i], depth + 1)) return true
+			} else {
+				for (const k in v) if (badArg(v[k], depth + 1)) return true
+			}
+		}
+		return false
+	}
+	// 削除済みのエンティティを二重に deleteEntity しない
+	const deletedIds = {}
+	let deletedN = 0
 	function call(name, args, fallback) {
 		try {
+			if (name === "deleteEntity" || name === "deleteMeshEntity") {
+				const id = args[0]
+				if (id === null || id === undefined) return fallback
+				if (deletedIds[id]) return fallback
+				deletedIds[id] = true
+				if (++deletedN > 4000) {
+					for (const k in deletedIds) delete deletedIds[k]
+					deletedN = 0
+				}
+			} else if (name !== "setLobbyDbValue" && name !== "setPlayerDbValue") {
+				for (let i = 0; i < args.length; i++)
+					if (badArg(args[i], 0)) {
+						warn("api." + name, "skipped bad argument")
+						return fallback
+					}
+			}
 			const fn = api[name]
 			if (typeof fn !== "function") {
 				warn("api." + name, "not available")
 				return fallback
 			}
-			return fn.apply(api, args)
+			const r = fn.apply(api, args)
+			if (name.indexOf("reate") !== -1 && (typeof r === "string" || typeof r === "number")) created(r)
+			return r
 		} catch (e) {
 			warn("api." + name, e)
 			return fallback
 		}
+	}
+
+	// 作り直したメッシュが同じ id を再利用しても消せるように
+	function created(id) {
+		if (id !== null && id !== undefined && deletedIds[id]) {
+			delete deletedIds[id]
+			deletedN--
+		}
+		return id
 	}
 
 	// ---------------- タイマー（tick 駆動） ----------------

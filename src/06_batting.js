@@ -89,7 +89,7 @@ const Batting = (function () {
 		for (let i = 0; i < cursorIds.length; i++) {
 			if (cursorIds[i] === null) continue
 			try {
-				api.setPosition(cursorIds[i], x + off[i][0], y + off[i][1] + CFG.MESH_Y_OFFSET, z - 0.02)
+				if (isFinite(x) && isFinite(y) && isFinite(z)) api.setPosition(cursorIds[i], x + off[i][0], y + off[i][1] + CFG.MESH_Y_OFFSET, z - 0.02)
 			} catch (e) {
 				U.warn("cursor", e)
 			}
@@ -177,7 +177,7 @@ const Batting = (function () {
 		U.call("setClientOption", [pid, "crosshairText", ""])
 	}
 	function enforceStand() {
-		if (batter === null) return
+		if (batter === null || Play.active()) return
 		const p = U.call("getPosition", [batter], null)
 		const s = standPos(batter)
 		if (p && U.dist(p, s) > 0.6) U.call("setPosition", [batter, s[0], s[1], s[2]])
@@ -253,7 +253,7 @@ const Batting = (function () {
 		la += pid ? Profile.abilEff(pid, "traj") : 0 // 能力「弾道」
 		la = U.clamp(la, -20, 75)
 		const sign = hand(pid) === "R" ? 1 : -1 // 右打者の引っ張り = レフト(+X)
-		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * -6 * sign + U.rand(-4, 4)
+		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * Field.LX() * -6 * sign + U.rand(-4, 4)
 		if (pid && Profile.hasSkill(pid, "wide") && spray * sign < -5) v *= 1.07 // 特殊能力「広角打法」
 		let tip = false
 		if (q < 0.12 && Math.random() < 0.5) tip = true // ファウルチップ
@@ -265,7 +265,7 @@ const Batting = (function () {
 		const lr = U.deg2rad(la),
 			sr = U.deg2rad(spray)
 		const vh = v * Math.cos(lr)
-		const vel = [vh * Math.sin(sr), v * Math.sin(lr), vh * Math.cos(sr)]
+		const vel = [Field.LX() * vh * Math.sin(sr), v * Math.sin(lr), vh * Math.cos(sr)]
 		active = {
 			rec: rec,
 			pid: pid,
@@ -391,7 +391,7 @@ const Batting = (function () {
 	// 着弾点から簡易守備判定
 	function fielderPos(f) {
 		const a = U.deg2rad(f.angle)
-		return [f.dist * Math.sin(a), f.dist * Math.cos(a)]
+		return [Field.LX() * f.dist * Math.sin(a), f.dist * Math.cos(a)]
 	}
 	function fname(f, pid) {
 		return L(pid, f.name, f.en)

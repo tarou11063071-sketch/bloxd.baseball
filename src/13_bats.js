@@ -67,7 +67,7 @@ const Bats = (function () {
 	function attachNpc(key, personId, stand, side) {
 		detach(key)
 		const s = side || 1
-		const hand = [stand[0] - 0.18 * s, stand[1] + 1.05, stand[2] - 0.12]
+		const hand = [stand[0] - Field.LX() * 0.18 * s, stand[1] + 1.05, stand[2] - 0.12]
 		const bat = U.call(
 			"attemptCreateMeshEntity",
 			["Box", { width: C.WIDTH, height: C.WIDTH, depth: C.LEN, diffuseColor: C.COLOR, emissiveColor: C.EMISSIVE, meshOffset: [0, 0, 0], hideDist: 90 }, ""],
@@ -93,7 +93,7 @@ const Bats = (function () {
 		else if (f < 0.55) tilt = 0.95 - (f / 0.55) * 0.9
 		else tilt = 0.05 + ((f - 0.55) / 0.45) * 0.75
 		const ct = Math.cos(tilt)
-		return [side * ct * Math.sin(yaw), Math.sin(tilt), ct * Math.cos(yaw)]
+		return [Field.LX() * side * ct * Math.sin(yaw), Math.sin(tilt), ct * Math.cos(yaw)]
 	}
 	function pose(n, f) {
 		if (n.bat === null) return

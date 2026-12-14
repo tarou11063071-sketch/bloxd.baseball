@@ -72,6 +72,7 @@ const Balls = (function () {
 	}
 
 	function move(rec, p) {
+		if (!(isFinite(p[0]) && isFinite(p[1]) && isFinite(p[2])) || Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]) > 3e7) return
 		rec.prev = rec.pos
 		rec.pos = p
 		try {
