@@ -412,7 +412,7 @@ const Match = (function () {
 			let dist = fs[i].dist
 			if (active() && bases && cur && pos !== "P") {
 				const inf = fs[i].infield
-				const pull = cur.pid ? (Batting.hand(cur.pid) === "R" ? 1 : -1) : 1 // 右打者はレフト(+)側へ引っ張る
+				const pull = batterSide() // 右打者はレフト(+)側へ引っ張る
 				ang += pull * (inf ? D.PULL_IF : D.PULL_OF)
 				if (inf && bases[2] && outs < 2) dist *= D.INFIELD_IN // 三塁走者を還さない前進守備
 				else if (inf && bases[0] && outs < 2 && (pos === "2B" || pos === "SS")) {
@@ -488,9 +488,10 @@ const Match = (function () {
 	function showNpcBatter() {
 		hideNpcBatter()
 		if (!cur || cur.pid !== null) return
-		batterMesh = mkPerson(Field.batterStand(1), cur.nja)
+		const sd = npcSide(cur)
+		batterMesh = mkPerson(Field.batterStand(sd), cur.nja)
 		if (batterMesh !== null) U.call("setEntityRotation", [batterMesh, 0, 0, 0]) // 投手(+Z)の方を向く
-		if (batterMesh !== null) Bats.attachNpc("match", batterMesh, Field.batterStand(1), 1)
+		if (batterMesh !== null) Bats.attachNpc("match", batterMesh, Field.batterStand(sd), sd)
 	}
 	function hideNpcBatter() {
 		Bats.detach("match")
@@ -707,7 +708,7 @@ const Match = (function () {
 	function signTarget(batterId) {
 		if (!signFollow || !sign) return null
 		const z = Field.zone()
-		const side = batterId && Batting.hand(batterId) === "L" ? -1 : 1
+		const side = batterId ? (Batting.hand(batterId) === "L" ? -1 : 1) : batterSide()
 		const inU = Field.LX() * side * 0.7
 		let u = 0,
 			w = 0
@@ -930,6 +931,16 @@ const Match = (function () {
 		}
 	}
 	// NPC 打者：コース・球種・能力からスイングとミートを決め、到達時刻に振る
+	// NPC 打者の打席（+1 右 / -1 左）。選手ごとに一度だけ決める（約3割が左打ち）
+	function npcSide(m) {
+		if (!m) return 1
+		if (m.bats === undefined) m.bats = Math.random() < CFG.MATCH.NPC_LEFTY_RATE ? -1 : 1
+		return m.bats
+	}
+	function batterSide() {
+		if (!cur) return 1
+		return cur.pid ? (Batting.hand(cur.pid) === "L" ? -1 : 1) : npcSide(cur)
+	}
 	function planNpcSwing(live) {
 		const m = cur
 		const lvC = abilLv(m, "contact")
@@ -954,7 +965,7 @@ const Match = (function () {
 			const dxn = U.rand(-0.85, 0.85) * sp
 			const dyn = U.rand(-0.85, 0.85) * sp
 			const r = Math.sqrt(dxn * dxn + dyn * dyn)
-			Batting.npcSwing({ e: e, dxn: dxn, dyn: dyn, r: r, core: r <= CFG.BAT.CORE_R && Math.abs(e) <= CFG.BAT.JUST_MS * 1.5, power: Math.random() < 0.15 + 0.04 * lvP, timingText: "", vMult: Profile.eff("power", lvP) })
+			Batting.npcSwing({ e: e, dxn: dxn, dyn: dyn, r: r, core: r <= CFG.BAT.CORE_R && Math.abs(e) <= CFG.BAT.JUST_MS * 1.5, power: Math.random() < 0.15 + 0.04 * lvP, timingText: "", vMult: Profile.eff("power", lvP), side: npcSide(m) })
 		})
 	}
 

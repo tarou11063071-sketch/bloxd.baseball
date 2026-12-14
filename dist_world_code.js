@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-14T08:47:28.096Z
+// Built: 2026-12-14T08:49:38.145Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -588,6 +588,7 @@ const CFG = {
 
 	// ---------------- 本格試合（チーム戦） ----------------
 	MATCH: {
+		NPC_LEFTY_RATE: 0.3, // NPC 打者が左打ちになる確率
 		COUNTDOWN_MS: 15000, // チームエリアに入ってから試合開始まで
 		INNINGS: 5, // 5回固定
 		SIGN_FOLLOW: 0.75, // CPU投手が捕手のサインに従う確率（残りは首を振る）
@@ -2832,7 +2833,11 @@ const Batting = (function () {
 	}
 	function toggleHand(pid) {
 		hands[pid] = hand(pid) === "R" ? "L" : "R"
-		if (batter === pid) setupView(pid)
+		if (batter === pid) {
+			setupView(pid)
+			enforceStand()
+			Bats.givePlayer(pid, side(pid)) // 構えも左右を入れ替える
+		}
 		return hands[pid]
 	}
 
@@ -2985,7 +2990,7 @@ const Batting = (function () {
 		U.call("setCameraDirection", [pid, [mt[0] - st[0], 0, mt[2] - st[2]]])
 		createCursor()
 		updateCursor()
-		Bats.givePlayer(pid, 1)
+		Bats.givePlayer(pid, side(pid))
 		Field.hideCatcherForView(true)
 	}
 	function exit(pid) {
@@ -3014,7 +3019,7 @@ const Batting = (function () {
 		const t = U.now()
 		if (t - lastSwingAt < 350) return
 		lastSwingAt = t
-		Bats.swingPlayer(pid, 1)
+		Bats.swingPlayer(pid, side(pid))
 		const S = CFG.SOUNDS.SWING
 		U.call("playSound", [pid, S[0], S[1], power ? S[2] * 0.85 : S[2]])
 		const live = Pitching.getLive()
@@ -3077,7 +3082,7 @@ const Batting = (function () {
 		if (h.core) la = U.rand(23, 33)
 		la += pid ? Profile.abilEff(pid, "traj") : 0 // 能力「弾道」
 		la = U.clamp(la, -20, 75)
-		const sign = hand(pid) === "R" ? 1 : -1 // 右打者の引っ張り = レフト(+X)
+		const sign = pid ? (hand(pid) === "R" ? 1 : -1) : h.side || 1 // 右打者の引っ張り = レフト(+X)。NPC は h.side
 		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * Field.LX() * -6 * sign + U.rand(-4, 4)
 		if (pid && Profile.hasSkill(pid, "wide") && spray * sign < -5) v *= 1.07 // 特殊能力「広角打法」
 		let tip = false
@@ -7054,7 +7059,7 @@ const Match = (function () {
 			let dist = fs[i].dist
 			if (active() && bases && cur && pos !== "P") {
 				const inf = fs[i].infield
-				const pull = cur.pid ? (Batting.hand(cur.pid) === "R" ? 1 : -1) : 1 // 右打者はレフト(+)側へ引っ張る
+				const pull = batterSide() // 右打者はレフト(+)側へ引っ張る
 				ang += pull * (inf ? D.PULL_IF : D.PULL_OF)
 				if (inf && bases[2] && outs < 2) dist *= D.INFIELD_IN // 三塁走者を還さない前進守備
 				else if (inf && bases[0] && outs < 2 && (pos === "2B" || pos === "SS")) {
@@ -7130,9 +7135,10 @@ const Match = (function () {
 	function showNpcBatter() {
 		hideNpcBatter()
 		if (!cur || cur.pid !== null) return
-		batterMesh = mkPerson(Field.batterStand(1), cur.nja)
+		const sd = npcSide(cur)
+		batterMesh = mkPerson(Field.batterStand(sd), cur.nja)
 		if (batterMesh !== null) U.call("setEntityRotation", [batterMesh, 0, 0, 0]) // 投手(+Z)の方を向く
-		if (batterMesh !== null) Bats.attachNpc("match", batterMesh, Field.batterStand(1), 1)
+		if (batterMesh !== null) Bats.attachNpc("match", batterMesh, Field.batterStand(sd), sd)
 	}
 	function hideNpcBatter() {
 		Bats.detach("match")
@@ -7349,7 +7355,7 @@ const Match = (function () {
 	function signTarget(batterId) {
 		if (!signFollow || !sign) return null
 		const z = Field.zone()
-		const side = batterId && Batting.hand(batterId) === "L" ? -1 : 1
+		const side = batterId ? (Batting.hand(batterId) === "L" ? -1 : 1) : batterSide()
 		const inU = Field.LX() * side * 0.7
 		let u = 0,
 			w = 0
@@ -7572,6 +7578,16 @@ const Match = (function () {
 		}
 	}
 	// NPC 打者：コース・球種・能力からスイングとミートを決め、到達時刻に振る
+	// NPC 打者の打席（+1 右 / -1 左）。選手ごとに一度だけ決める（約3割が左打ち）
+	function npcSide(m) {
+		if (!m) return 1
+		if (m.bats === undefined) m.bats = Math.random() < CFG.MATCH.NPC_LEFTY_RATE ? -1 : 1
+		return m.bats
+	}
+	function batterSide() {
+		if (!cur) return 1
+		return cur.pid ? (Batting.hand(cur.pid) === "L" ? -1 : 1) : npcSide(cur)
+	}
 	function planNpcSwing(live) {
 		const m = cur
 		const lvC = abilLv(m, "contact")
@@ -7596,7 +7612,7 @@ const Match = (function () {
 			const dxn = U.rand(-0.85, 0.85) * sp
 			const dyn = U.rand(-0.85, 0.85) * sp
 			const r = Math.sqrt(dxn * dxn + dyn * dyn)
-			Batting.npcSwing({ e: e, dxn: dxn, dyn: dyn, r: r, core: r <= CFG.BAT.CORE_R && Math.abs(e) <= CFG.BAT.JUST_MS * 1.5, power: Math.random() < 0.15 + 0.04 * lvP, timingText: "", vMult: Profile.eff("power", lvP) })
+			Batting.npcSwing({ e: e, dxn: dxn, dyn: dyn, r: r, core: r <= CFG.BAT.CORE_R && Math.abs(e) <= CFG.BAT.JUST_MS * 1.5, power: Math.random() < 0.15 + 0.04 * lvP, timingText: "", vMult: Profile.eff("power", lvP), side: npcSide(m) })
 		})
 	}
 

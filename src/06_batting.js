@@ -35,7 +35,11 @@ const Batting = (function () {
 	}
 	function toggleHand(pid) {
 		hands[pid] = hand(pid) === "R" ? "L" : "R"
-		if (batter === pid) setupView(pid)
+		if (batter === pid) {
+			setupView(pid)
+			enforceStand()
+			Bats.givePlayer(pid, side(pid)) // 構えも左右を入れ替える
+		}
 		return hands[pid]
 	}
 
@@ -188,7 +192,7 @@ const Batting = (function () {
 		U.call("setCameraDirection", [pid, [mt[0] - st[0], 0, mt[2] - st[2]]])
 		createCursor()
 		updateCursor()
-		Bats.givePlayer(pid, 1)
+		Bats.givePlayer(pid, side(pid))
 		Field.hideCatcherForView(true)
 	}
 	function exit(pid) {
@@ -217,7 +221,7 @@ const Batting = (function () {
 		const t = U.now()
 		if (t - lastSwingAt < 350) return
 		lastSwingAt = t
-		Bats.swingPlayer(pid, 1)
+		Bats.swingPlayer(pid, side(pid))
 		const S = CFG.SOUNDS.SWING
 		U.call("playSound", [pid, S[0], S[1], power ? S[2] * 0.85 : S[2]])
 		const live = Pitching.getLive()
@@ -280,7 +284,7 @@ const Batting = (function () {
 		if (h.core) la = U.rand(23, 33)
 		la += pid ? Profile.abilEff(pid, "traj") : 0 // 能力「弾道」
 		la = U.clamp(la, -20, 75)
-		const sign = hand(pid) === "R" ? 1 : -1 // 右打者の引っ張り = レフト(+X)
+		const sign = pid ? (hand(pid) === "R" ? 1 : -1) : h.side || 1 // 右打者の引っ張り = レフト(+X)。NPC は h.side
 		let spray = sign * (-h.e / C.HIT_WINDOW_MS) * C.SPRAY_MAX_DEG + h.dxn * Field.LX() * -6 * sign + U.rand(-4, 4)
 		if (pid && Profile.hasSkill(pid, "wide") && spray * sign < -5) v *= 1.07 // 特殊能力「広角打法」
 		let tip = false
