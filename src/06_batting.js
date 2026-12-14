@@ -95,16 +95,31 @@ const Batting = (function () {
 			}
 		}
 	}
+	// 矢印キーでの微調整（視点でカーソルが動かない環境の補助）
+	let nudgeOff = [0, 0]
+	let lastAim = null // 最後に視点から求めた位置
+	function nudge(pid, dx, dy) {
+		if (pid !== batter) return
+		const st = C.NUDGE_STEP
+		nudgeOff = [U.clamp(nudgeOff[0] + dx * st, -0.6, 0.6), U.clamp(nudgeOff[1] + dy * st, -0.6, 0.6)]
+		updateCursor()
+	}
 	function updateCursor() {
 		if (batter === null || !Field.isReady()) return
-		const f = U.call("getPlayerFacingInfo", [batter], null)
-		if (!f || !f.camPos || !f.dir) return
 		const z = Field.zone()
-		if (f.dir[2] < 0.05) return // 投手の方を向いていない
-		const s = (z.z - f.camPos[2]) / f.dir[2]
+		const f = U.call("getPlayerFacingInfo", [batter], null)
+		if (f && f.dir && f.dir[2] > 0.05) {
+			// fixed カメラ中は camPos が頭の位置を返すことがあるので、視線の起点はカメラ位置にそろえる
+			const o = C.CAMERA === "fixed" ? Field.batterCamera(side(batter)) : f.camPos
+			if (o) {
+				const s = (z.z - o[2]) / f.dir[2]
+				lastAim = [o[0] + f.dir[0] * s, o[1] + f.dir[1] * s]
+			}
+		}
+		const base = lastAim || [z.cx, z.cy] // 向きが取れなくてもカーソルは必ず出す
 		const m = 0.35
-		const x = U.clamp(f.camPos[0] + f.dir[0] * s, z.left - m, z.right + m)
-		const y = U.clamp(f.camPos[1] + f.dir[1] * s, z.bottom - m, z.top + m)
+		const x = U.clamp(base[0] + nudgeOff[0], z.left - m, z.right + m)
+		const y = U.clamp(base[1] + nudgeOff[1], z.bottom - m, z.top + m)
 		placeCursor(x, y, z.z)
 	}
 
@@ -141,6 +156,8 @@ const Batting = (function () {
 	}
 	function enter(pid) {
 		batter = pid
+		nudgeOff = [0, 0]
+		lastAim = null
 		U.call("setClientOptions", [pid, { speedMultiplier: 0, jumpAmount: 0, canChange: false, crosshairText: "" }])
 		setupView(pid)
 		createCursor()
@@ -508,6 +525,10 @@ const Batting = (function () {
 		exit: exit,
 		swing: swing,
 		npcSwing: npcSwing,
+		nudge: nudge,
+		cursorPos: function () {
+			return cursor
+		},
 		finishFor: finishFor,
 		activeBall: function () {
 			return active

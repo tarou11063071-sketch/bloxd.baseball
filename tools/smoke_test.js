@@ -63,6 +63,7 @@ const clientOpts = {}
 const shopItems = {}
 const callCounts = {}
 
+const codeBlocks = {}
 const api = {
 	ownerDbId: "db_owner",
 	now: () => clock,
@@ -109,7 +110,9 @@ const api = {
 	setBlock: (x, y, z, b) => {
 		checkBlock(b)
 		blocksSet++
+		if (b === "Code Block") codeBlocks[x + "," + y + "," + z] = b
 	},
+	getBlock: (x, y, z) => codeBlocks[x + "," + y + "," + z] || "Air",
 	setBlockRect: (a, b, name) => {
 		checkBlock(name)
 		blocksSet += (Math.abs(b[0] - a[0]) + 1) * (Math.abs(b[1] - a[1]) + 1) * (Math.abs(b[2] - a[2]) + 1)
@@ -122,6 +125,11 @@ const api = {
 		playerDb[p + k] = v
 	},
 	getEntitiesInRect: () => Object.keys(entities).map(Number),
+	getPlayerTargetInfo: (id) => {
+		const p = players[id]
+		const t = p.target || [Math.floor(p.pos[0]), Math.floor(p.pos[1]), Math.floor(p.pos[2]) + 1]
+		return { position: t, normal: [0, 0, -1], adjacent: [t[0], t[1], t[2] - 1] }
+	},
 	getPlayerFacingInfo: (id) => {
 		const p = players[id]
 		// gameCamera が fixed なら、視点はそのカメラ位置から（実機と同じ）
@@ -211,6 +219,19 @@ assert(fieldMeshes >= 16, "フィールドのメッシュ数 " + fieldMeshes)
 ctx.playerCommand("p1", "/bat")
 assert(G("Game.batter()") === "p1", "/bat で打席に入る")
 const zone = G("Field.zone()")
+{
+	// 後ろ（捕手側）を向いていてもカーソルはゾーン中央に出る → ↑キーで上へ動く
+	const look0 = players.p1.look
+	players.p1.look = [players.p1.pos[0], players.p1.pos[1] + 1.6, players.p1.pos[2] - 10]
+	tick()
+	const c0 = G("Batting.cursorPos()")
+	ctx.onPlayerPressedButton("p1", "aimDown")
+	const c1 = G("Batting.cursorPos()")
+	assert(c0 && c1 && c1.y < c0.y, "視点が取れなくてもカーソルが残り、矢印キーで動く")
+	ctx.onPlayerPressedButton("p1", "aimUp")
+	players.p1.look = look0
+	tick()
+}
 let results = { hit: 0, whiff: 0, take: 0 }
 let maxAlive = 0
 let lastPitchKeys = new Set()
@@ -518,7 +539,26 @@ function driveMatch(maxTicks, hook) {
 		tick()
 	}
 }
+let benchTested = false,
+	benchKept = false,
+	benchMenu = false,
+	benchMini = false
 driveMatch(60000, function () {
+	// ベンチ待機中はダグアウトから出られない／Code Block でミニゲームへ
+	if (!benchTested && players.p3 && G("Match.inBench('p3')")) {
+		benchTested = true
+		players.p3.pos = [players.p3.pos[0] + 40, players.p3.pos[1] + 3, players.p3.pos[2] + 40]
+		for (let i = 0; i < 12; i++) tick()
+		const sd = G("Match._debug()").top ? 1 : -1
+		benchKept = G("Field.inDugout(" + sd + ", " + JSON.stringify(players.p3.pos) + ")")
+		players.p3.target = G("Field.codeBlockPos(" + sd + ")")
+		ctx.onPlayerClick("p3", false)
+		delete players.p3.target
+		benchMenu = Object.keys(shopItems).some((k) => k.startsWith("p3|bb_bench|bm_target"))
+		ctx.onPlayerBoughtShopItem("p3", "bb_bench", "bm_target", {}, "")
+		benchMini = !!G("Minigames.activeOf('p3')")
+		return
+	}
 	// 打順待ち（攻撃中・打席でも塁上でもない）ならミニゲームで遊べる
 	if (!triedMini && D.top && D.cur && D.cur.pid === "p1" && players.p3) {
 		triedMini = true
@@ -534,6 +574,8 @@ driveMatch(60000, function () {
 		assert(m3 && m3.pid === null && dbg().teams.red.lineup.indexOf(m3) !== -1 || (m3 && m3.pid === null), "切断したプレイヤーのポジション・打順を NPC が引き継ぐ（" + (m3 ? m3.nja + " / " + m3.pos : "?") + "）")
 	}
 })
+assert(benchTested && benchKept, "攻撃中のベンチ待機はダグアウトの外に出ると戻される")
+assert(benchMenu && benchMini, "ベンチの Code Block をクリック → ミニゲーム選択 → 開始")
 assert(miniStarted, "打順待ちの間はミニゲームで遊べる")
 assert(seenBatters.has("p3"), "打順が回るとミニゲームから打席へ呼ばれる")
 assert(G("Match.state()") === "idle", "試合が最後まで進んで終了（最終 " + maxInning + "回）")

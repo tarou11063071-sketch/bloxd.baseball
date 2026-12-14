@@ -122,6 +122,31 @@ const Field = (function () {
 		const p = lineXZ(side, (D.ALONG[0] + D.ALONG[1]) / 2, D.PERP[0] + 2.5)
 		return [origin[0] + Math.round(p[0]) + 0.5, gt() - 1, origin[2] + Math.round(p[1]) + 0.5]
 	}
+	// ダグアウト内のミニゲーム用 Code Block の位置（背面ベンチの奥の端）
+	function codeBlockPos(side) {
+		const D = CFG.FIELD.DUGOUT
+		const p = lineXZ(side, D.ALONG[1] - 1.5, D.PERP[1] - 1)
+		return [origin[0] + Math.round(p[0]), origin[1], origin[2] + Math.round(p[1])]
+	}
+	// 座標がダグアウトの中か（壁の内側・床の高さ付近）
+	function inDugout(side, pos) {
+		if (!origin || !pos) return false
+		const D = CFG.FIELD.DUGOUT
+		const dx = pos[0] - origin[0] - 0.5,
+			dz = pos[2] - origin[2] - 0.5
+		const a = (side * dx + dz) * Math.SQRT1_2
+		const q = (side * dx - dz) * Math.SQRT1_2
+		return a >= D.ALONG[0] + 0.3 && a <= D.ALONG[1] - 0.3 && q >= D.PERP[0] + 0.6 && q <= D.PERP[1] - 0.3 && pos[1] >= origin[1] - 1 && pos[1] <= origin[1] + 3
+	}
+	// 既存の球場にも Code Block を置く（未ロードなら次の機会に）
+	function ensureCodeBlocks() {
+		if (!origin || !meshesReady) return
+		for (let s = -1; s <= 1; s += 2) {
+			const c = codeBlockPos(s)
+			if (!U.call("isBlockInLoadedChunk", [c[0], c[1], c[2]], false)) continue
+			if (U.call("getBlock", [c[0], c[1], c[2]], "") !== B.CODE_BLOCK) U.call("setBlock", [c[0], c[1], c[2], B.CODE_BLOCK])
+		}
+	}
 	// ロビーのエリア/パッド（ホーム基準の相対座標）。r = 半径（r=1 → 3x3、r=3 → 7x7）
 	//  手前の列: 赤チームエリア(赤い羊毛) ・ 観戦席 ・ フリー打撃 ・ 言語 ・ 青チームエリア(青い羊毛)
 	//  奥の列  : 7種の練習ミニゲーム
@@ -510,6 +535,9 @@ const Field = (function () {
 			block1(x, o[1] + 1, z, "Air")
 			block1(x, o[1] - 1, z, B.DUGOUT_FLOOR)
 		})
+		// ミニゲームへ飛べる Code Block（ベンチの奥）
+		const cb = lineXZ(side, a1 - 1.5, p1 - 1)
+		block1(o[0] + Math.round(cb[0]), y, o[2] + Math.round(cb[1]), B.CODE_BLOCK)
 		// 屋根の上の照明
 		const l1 = lineXZ(side, a0 + 1, p1),
 			l2 = lineXZ(side, a1 - 1, p1)
@@ -1044,6 +1072,9 @@ const Field = (function () {
 		pads: pads,
 		basePos: basePos,
 		bench: bench,
+		codeBlockPos: codeBlockPos,
+		inDugout: inDugout,
+		ensureCodeBlocks: ensureCodeBlocks,
 		setScoreboard: setScoreboard,
 		pitcherStand: pitcherStand,
 		lobbySpot: lobbySpot,

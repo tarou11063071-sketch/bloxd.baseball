@@ -337,6 +337,7 @@ onPlayerClick = function (playerId, wasAltClick) {
 		else if (r === "pitcher") Pitching.humanThrow(playerId)
 		else if (r === "mini") Minigames.onClick(playerId, !!wasAltClick)
 		else if (r === "fielder") Match.onFielderClick(playerId)
+		else if (r === "team") Match.onBenchClick(playerId) // ベンチの Code Block
 	} catch (e) {
 		U.warn("click", e)
 	}
@@ -358,6 +359,10 @@ onPlayerPressedButton = function (playerId, buttonId) {
 		else if (buttonId === "prev") r === "mini" ? Minigames.cyclePitch(playerId, -1) : Pitching.cycle(playerId, -1)
 		else if (buttonId === "next") r === "mini" ? Minigames.cyclePitch(playerId, 1) : Pitching.cycle(playerId, 1)
 		else if (buttonId === "hand") BB_command(playerId, "hand")
+		else if (buttonId === "aimUp") r === "pitcher" ? Pitching.nudge(playerId, 0, 1) : Batting.nudge(playerId, 0, 1)
+		else if (buttonId === "aimDown") r === "pitcher" ? Pitching.nudge(playerId, 0, -1) : Batting.nudge(playerId, 0, -1)
+		else if (buttonId === "aimLeft") Batting.nudge(playerId, 1, 0)
+		else if (buttonId === "aimRight") Batting.nudge(playerId, -1, 0)
 		if (r !== UI.role(playerId)) UI.refreshHud(playerId)
 	} catch (e) {
 		U.warn("button", e)

@@ -676,10 +676,12 @@ const Match = (function () {
 			return no + L(p, "番 ", ". ") + mname(m, p) + "（" + tname(B.key, p) + " " + posName(m.pos, p) + "）"
 		}, 1500)
 		// ネクストバッター（打順が近づいたら案内）
+		onDeckPid = null
 		const nx = B.lineup[(B.idx + 1) % n]
 		if (nx !== m && nx.pid !== null && online(nx.pid) && onBase(nx) === -1) {
 			if (Minigames.activeOf(nx.pid)) Minigames.stop(nx.pid, true)
 			Game.tp(nx.pid, Field.onDeck(sideOf(B.key)))
+			onDeckPid = nx.pid
 			UI.setRole(nx.pid, "team")
 			U.flash(nx.pid, "middleTextLower", L(nx.pid, "ネクストバッター！ サークルで準備", "On deck! Get ready in the circle"), 2200)
 		}
@@ -1395,6 +1397,51 @@ const Match = (function () {
 	}
 
 	// ---------------- tick ----------------
+	// ---------------- ベンチ（攻撃中で出番待ちの人間はダグアウトから出られない） ----------------
+	let onDeckPid = null
+	let benchAt = 0
+	let codeAt = 0
+	const benchCd = {} // pid -> Code Block メニューを開いた時刻
+	function benchWaiting(m) {
+		return !!(m && m.pid !== null && online(m.pid) && m.team === bk() && cur !== m && onBase(m) === -1 && m.pid !== onDeckPid && !Minigames.activeOf(m.pid) && UI.role(m.pid) === "team")
+	}
+	function tickBench(t) {
+		if (t - codeAt > 5000) {
+			codeAt = t
+			Field.ensureCodeBlocks()
+		}
+		const B = teams[bk()]
+		const side = sideOf(B.key)
+		const hb = humans(B)
+		for (let i = 0; i < hb.length; i++) {
+			const m = hb[i]
+			if (!benchWaiting(m)) continue
+			const pos = U.call("getPosition", [m.pid], null)
+			if (!pos) continue
+			if (!Field.inDugout(side, pos)) {
+				Game.tp(m.pid, Field.bench(side))
+				U.flash(m.pid, "middleTextLower", L(m.pid, "⚾ 攻撃中はベンチで待機！ ベンチ奥の Code Block でミニゲームへ", "⚾ Stay in the dugout while batting! Use the Code Block at the back for minigames"), 2000)
+				continue
+			}
+			// Code Block のすぐ横に立ってもメニューを開く（クリックが拾えない環境の予備）
+			const c = Field.codeBlockPos(side)
+			if (U.dist(pos, [c[0] + 0.5, c[1], c[2] + 0.5]) < 1.3 && t - (benchCd[m.pid] || 0) > 6000) openBenchMenu(m.pid)
+		}
+	}
+	// Code Block をクリック/接近 → ミニゲーム選択
+	function openBenchMenu(pid) {
+		benchCd[pid] = now()
+		UI.openBenchMenu(pid)
+	}
+	function onBenchClick(pid) {
+		const m = memberOf(pid)
+		if (!active() || !benchWaiting(m)) return false
+		const ti = U.call("getPlayerTargetInfo", [pid], null)
+		const c = Field.codeBlockPos(sideOf(m.team))
+		if (!ti || !ti.position || Math.abs(ti.position[0] - c[0]) > 0.5 || Math.abs(ti.position[1] - c[1]) > 0.5 || Math.abs(ti.position[2] - c[2]) > 0.5) return false
+		openBenchMenu(pid)
+		return true
+	}
 	function tick(t) {
 		if (state === "countdown") tickCountdown(t)
 		if (state !== "playing") return
@@ -1406,6 +1453,10 @@ const Match = (function () {
 			}
 		}
 		if (!cur && !pending && !changing && t >= nextAt) nextBatter()
+		if (t - benchAt > 400) {
+			benchAt = t
+			tickBench(t)
+		}
 		// 守備モードB の人間が勝手に場外へ行かないよう、マウンド上の人間投手は Pitching が固定
 		if (t - hudAt > 2000) {
 			hudAt = t
@@ -1500,6 +1551,10 @@ const Match = (function () {
 		onPitchResult: onPitchResult,
 		onBattedResult: onBattedResult,
 		fielderMod: fielderMod,
+		onBenchClick: onBenchClick,
+		inBench: function (pid) {
+			return active() && benchWaiting(memberOf(pid))
+		},
 		chance: chance,
 		intimidated: intimidated,
 		restoreStamina: restoreStamina,

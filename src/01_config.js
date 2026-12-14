@@ -77,6 +77,7 @@ const CFG = {
 			DUGOUT_ROOF: "Gray Concrete",
 			DUGOUT_FLOOR: "Gray Concrete",
 			BENCH: "Maple Slab", // ベンチ（木のハーフブロック）
+			CODE_BLOCK: "Code Block", // ダグアウトのミニゲーム転送ブロック
 			PAD_RED: "Red Concrete",
 			PAD_BLUE: "Blue Concrete",
 			PAD_RED_WOOL: "Red Wool", // 赤チームエリア
@@ -121,6 +122,7 @@ const CFG = {
 
 	// ---------------- 投球 ----------------
 	PITCH: {
+		QUEUE_MS: 2500, // 投げられない間のクリックを予約しておく時間
 		// 到達時間(秒) = TIME_K / 球速(km/h)。実物は約 66（150km/h→0.44秒）。
 		// サーバー tick(50ms) と通信遅延を考えて少しだけ遅くしている（150km/h → 0.57秒）。
 		TIME_K: 85,
@@ -146,6 +148,7 @@ const CFG = {
 		// 打者はバッターボックスの中に立ち、カメラは打者の斜め後ろ上（パワプロ視点）に固定。
 		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
 		CAMERA: "fixed",
+		NUDGE_STEP: 0.06, // 矢印キー1回でカーソルが動く距離(m)
 		BOX_OFFSET_X: 0.95, // ホームベース中心から打者の立ち位置までの横距離
 		CAM_BACK: 3.2, // カメラ: ホームベースの何m後ろ
 		CAM_HEIGHT: 1.85, // カメラの高さ
@@ -224,6 +227,8 @@ const CFG = {
 		SWING: "Space",
 		PREV: "ArrowLeft",
 		NEXT: "ArrowRight",
+		AIM_UP: "ArrowUp", // 打者カーソル/投手の狙いの微調整
+		AIM_DOWN: "ArrowDown",
 		CPU_MODE: "KeyC",
 		LANG: "KeyJ",
 		STEAL: "KeyG", // 走者: 盗塁する

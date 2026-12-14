@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-13T02:35:23.989Z
+// Built: 2026-12-14T08:00:09.877Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -290,6 +290,7 @@ const CFG = {
 			DUGOUT_ROOF: "Gray Concrete",
 			DUGOUT_FLOOR: "Gray Concrete",
 			BENCH: "Maple Slab", // ベンチ（木のハーフブロック）
+			CODE_BLOCK: "Code Block", // ダグアウトのミニゲーム転送ブロック
 			PAD_RED: "Red Concrete",
 			PAD_BLUE: "Blue Concrete",
 			PAD_RED_WOOL: "Red Wool", // 赤チームエリア
@@ -334,6 +335,7 @@ const CFG = {
 
 	// ---------------- 投球 ----------------
 	PITCH: {
+		QUEUE_MS: 2500, // 投げられない間のクリックを予約しておく時間
 		// 到達時間(秒) = TIME_K / 球速(km/h)。実物は約 66（150km/h→0.44秒）。
 		// サーバー tick(50ms) と通信遅延を考えて少しだけ遅くしている（150km/h → 0.57秒）。
 		TIME_K: 85,
@@ -359,6 +361,7 @@ const CFG = {
 		// 打者はバッターボックスの中に立ち、カメラは打者の斜め後ろ上（パワプロ視点）に固定。
 		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
 		CAMERA: "fixed",
+		NUDGE_STEP: 0.06, // 矢印キー1回でカーソルが動く距離(m)
 		BOX_OFFSET_X: 0.95, // ホームベース中心から打者の立ち位置までの横距離
 		CAM_BACK: 3.2, // カメラ: ホームベースの何m後ろ
 		CAM_HEIGHT: 1.85, // カメラの高さ
@@ -437,6 +440,8 @@ const CFG = {
 		SWING: "Space",
 		PREV: "ArrowLeft",
 		NEXT: "ArrowRight",
+		AIM_UP: "ArrowUp", // 打者カーソル/投手の狙いの微調整
+		AIM_DOWN: "ArrowDown",
 		CPU_MODE: "KeyC",
 		LANG: "KeyJ",
 		STEAL: "KeyG", // 走者: 盗塁する
@@ -651,6 +656,31 @@ const Field = (function () {
 		const D = CFG.FIELD.DUGOUT
 		const p = lineXZ(side, (D.ALONG[0] + D.ALONG[1]) / 2, D.PERP[0] + 2.5)
 		return [origin[0] + Math.round(p[0]) + 0.5, gt() - 1, origin[2] + Math.round(p[1]) + 0.5]
+	}
+	// ダグアウト内のミニゲーム用 Code Block の位置（背面ベンチの奥の端）
+	function codeBlockPos(side) {
+		const D = CFG.FIELD.DUGOUT
+		const p = lineXZ(side, D.ALONG[1] - 1.5, D.PERP[1] - 1)
+		return [origin[0] + Math.round(p[0]), origin[1], origin[2] + Math.round(p[1])]
+	}
+	// 座標がダグアウトの中か（壁の内側・床の高さ付近）
+	function inDugout(side, pos) {
+		if (!origin || !pos) return false
+		const D = CFG.FIELD.DUGOUT
+		const dx = pos[0] - origin[0] - 0.5,
+			dz = pos[2] - origin[2] - 0.5
+		const a = (side * dx + dz) * Math.SQRT1_2
+		const q = (side * dx - dz) * Math.SQRT1_2
+		return a >= D.ALONG[0] + 0.3 && a <= D.ALONG[1] - 0.3 && q >= D.PERP[0] + 0.6 && q <= D.PERP[1] - 0.3 && pos[1] >= origin[1] - 1 && pos[1] <= origin[1] + 3
+	}
+	// 既存の球場にも Code Block を置く（未ロードなら次の機会に）
+	function ensureCodeBlocks() {
+		if (!origin || !meshesReady) return
+		for (let s = -1; s <= 1; s += 2) {
+			const c = codeBlockPos(s)
+			if (!U.call("isBlockInLoadedChunk", [c[0], c[1], c[2]], false)) continue
+			if (U.call("getBlock", [c[0], c[1], c[2]], "") !== B.CODE_BLOCK) U.call("setBlock", [c[0], c[1], c[2], B.CODE_BLOCK])
+		}
 	}
 	// ロビーのエリア/パッド（ホーム基準の相対座標）。r = 半径（r=1 → 3x3、r=3 → 7x7）
 	//  手前の列: 赤チームエリア(赤い羊毛) ・ 観戦席 ・ フリー打撃 ・ 言語 ・ 青チームエリア(青い羊毛)
@@ -1040,6 +1070,9 @@ const Field = (function () {
 			block1(x, o[1] + 1, z, "Air")
 			block1(x, o[1] - 1, z, B.DUGOUT_FLOOR)
 		})
+		// ミニゲームへ飛べる Code Block（ベンチの奥）
+		const cb = lineXZ(side, a1 - 1.5, p1 - 1)
+		block1(o[0] + Math.round(cb[0]), y, o[2] + Math.round(cb[1]), B.CODE_BLOCK)
 		// 屋根の上の照明
 		const l1 = lineXZ(side, a0 + 1, p1),
 			l2 = lineXZ(side, a1 - 1, p1)
@@ -1574,6 +1607,9 @@ const Field = (function () {
 		pads: pads,
 		basePos: basePos,
 		bench: bench,
+		codeBlockPos: codeBlockPos,
+		inDugout: inDugout,
+		ensureCodeBlocks: ensureCodeBlocks,
 		setScoreboard: setScoreboard,
 		pitcherStand: pitcherStand,
 		lobbySpot: lobbySpot,
@@ -2334,6 +2370,9 @@ const Pitching = (function () {
 	}
 	function clearHuman() {
 		human = null
+		queued = null
+		aimRaw = null
+		aimNudgeY = 0
 		Field.placeNpc(false)
 		if (aimId !== null) U.call("deleteEntity", [aimId])
 		aimId = null
@@ -2341,6 +2380,7 @@ const Pitching = (function () {
 		scheduleNext(CFG.PITCH.FIRST_PITCH_MS)
 	}
 	function createAim(pid) {
+		lastAimSig = ""
 		if (aimId !== null) U.call("deleteEntity", [aimId])
 		aimId = U.call(
 			"attemptCreateMeshEntity",
@@ -2355,17 +2395,33 @@ const Pitching = (function () {
 		U.call("setTargetedPlayerSettingForEveryone", [aimId, "canSee", false, true])
 		U.call("setOtherEntitySetting", [pid, aimId, "canSee", true])
 	}
+	let aimRaw = null // 視点から求めた狙い（向きが取れない間は最後の値を使う）
+	let aimNudgeY = 0 // ↑↓キーでの高さ補正
+	let queued = null // 投げられない間に押されたクリック（解禁されたら自動で投げる）
+	let lastAimSig = ""
+	function nudge(pid, dx, dy) {
+		if (pid !== human) return
+		aimNudgeY = U.clamp(aimNudgeY + dy * CFG.BAT.NUDGE_STEP, -0.6, 0.6)
+		updateAim()
+	}
 	function updateAim() {
 		if (human === null || !Field.isReady()) return
-		const f = U.call("getPlayerFacingInfo", [human], null)
-		if (!f || !f.camPos || !f.dir) return
 		const z = Field.zone()
-		if (f.dir[2] > -0.05) return // ホームの方を向いていない
-		const s = (z.z - f.camPos[2]) / f.dir[2]
-		const x = U.clamp(f.camPos[0] + f.dir[0] * s, z.left - z.halfW * 0.9, z.right + z.halfW * 0.9)
-		const y = U.clamp(f.camPos[1] + f.dir[1] * s, z.bottom - z.halfH * 0.7, z.top + z.halfH * 0.7)
+		const f = U.call("getPlayerFacingInfo", [human], null)
+		if (f && f.camPos && f.dir && f.dir[2] < -0.05) {
+			const s = (z.z - f.camPos[2]) / f.dir[2]
+			aimRaw = [f.camPos[0] + f.dir[0] * s, f.camPos[1] + f.dir[1] * s]
+		}
+		const base = aimRaw || [z.cx, z.cy] // ホームを向いていなくても狙いはゾーン中央から
+		const x = U.clamp(base[0], z.left - z.halfW * 0.9, z.right + z.halfW * 0.9)
+		const y = U.clamp(base[1] + aimNudgeY, z.bottom - z.halfH * 0.7, z.top + z.halfH * 0.7)
 		aimPoint = [x, y, z.z]
-		if (aimId !== null) U.call("setPosition", [aimId, x, y + CFG.MESH_Y_OFFSET, z.z + 0.5])
+		// 位置がほぼ同じなら送らない（通信量を抑えてカクつきを減らす）
+		const sig = Math.round(x * 100) + "," + Math.round(y * 100)
+		if (aimId !== null && sig !== lastAimSig) {
+			lastAimSig = sig
+			U.call("setPosition", [aimId, x, y + CFG.MESH_Y_OFFSET, z.z + 0.5])
+		}
 	}
 	function humanThrow(pid) {
 		if (pid !== human) return
@@ -2373,15 +2429,16 @@ const Pitching = (function () {
 			U.flash(pid, "middleTextLower", L(pid, "打者を待っています…", "Waiting for the batter..."), 700)
 			return
 		}
+		if (windup) return // 投球モーション中の連打は無視
 		if (!isIdle() || U.now() < nextPitchAt) {
-			U.flash(pid, "middleTextLower", L(pid, "まだ投げられません（前の投球の判定中）", "Not yet - previous pitch in play"), 700)
+			// 先行入力：投げられるようになったら自動で投げる
+			queued = { pid: pid, until: U.now() + CFG.PITCH.QUEUE_MS }
+			U.flash(pid, "middleTextLower", L(pid, "次の投球を予約しました", "Next pitch queued"), 600)
 			return
 		}
-		if (!aimPoint) updateAim()
-		if (!aimPoint) {
-			U.flash(pid, "middleTextLower", L(pid, "ホームベースの方を向いて狙いを定めてください", "Face home plate to aim"), 1200)
-			return
-		}
+		queued = null
+		updateAim()
+		if (!aimPoint) return
 		const def = currentPitch(pid)
 		const sc = CFG.PITCH.CONTROL_SCATTER * Profile.condMult(pid, "CONTROL_MULT") * Profile.abilEff(pid, "control") * (Game.matchActive() ? Match.pitchMods().scatter : 1)
 		const target = [aimPoint[0] + U.rand(-sc, sc), aimPoint[1] + U.rand(-sc, sc), aimPoint[2]]
@@ -2398,6 +2455,8 @@ const Pitching = (function () {
 	function tick(t) {
 		if (windup && t >= windup.releaseAt) release()
 		updateAim()
+		if (queued && (queued.pid !== human || t > queued.until)) queued = null
+		if (queued && !windup && isIdle() && t >= nextPitchAt && (!Game.matchActive() || Game.atBat())) humanThrow(queued.pid)
 		enforcePitcherSpot()
 		const b = Game.batter()
 		if (human === null && Game.atBat() && Field.isReady() && isIdle() && t >= nextPitchAt) {
@@ -2434,6 +2493,7 @@ const Pitching = (function () {
 			return human
 		},
 		humanThrow: humanThrow,
+		nudge: nudge,
 		abort: abort,
 		knownMeshIds: function () {
 			return aimId !== null ? [aimId] : []
@@ -2539,16 +2599,31 @@ const Batting = (function () {
 			}
 		}
 	}
+	// 矢印キーでの微調整（視点でカーソルが動かない環境の補助）
+	let nudgeOff = [0, 0]
+	let lastAim = null // 最後に視点から求めた位置
+	function nudge(pid, dx, dy) {
+		if (pid !== batter) return
+		const st = C.NUDGE_STEP
+		nudgeOff = [U.clamp(nudgeOff[0] + dx * st, -0.6, 0.6), U.clamp(nudgeOff[1] + dy * st, -0.6, 0.6)]
+		updateCursor()
+	}
 	function updateCursor() {
 		if (batter === null || !Field.isReady()) return
-		const f = U.call("getPlayerFacingInfo", [batter], null)
-		if (!f || !f.camPos || !f.dir) return
 		const z = Field.zone()
-		if (f.dir[2] < 0.05) return // 投手の方を向いていない
-		const s = (z.z - f.camPos[2]) / f.dir[2]
+		const f = U.call("getPlayerFacingInfo", [batter], null)
+		if (f && f.dir && f.dir[2] > 0.05) {
+			// fixed カメラ中は camPos が頭の位置を返すことがあるので、視線の起点はカメラ位置にそろえる
+			const o = C.CAMERA === "fixed" ? Field.batterCamera(side(batter)) : f.camPos
+			if (o) {
+				const s = (z.z - o[2]) / f.dir[2]
+				lastAim = [o[0] + f.dir[0] * s, o[1] + f.dir[1] * s]
+			}
+		}
+		const base = lastAim || [z.cx, z.cy] // 向きが取れなくてもカーソルは必ず出す
 		const m = 0.35
-		const x = U.clamp(f.camPos[0] + f.dir[0] * s, z.left - m, z.right + m)
-		const y = U.clamp(f.camPos[1] + f.dir[1] * s, z.bottom - m, z.top + m)
+		const x = U.clamp(base[0] + nudgeOff[0], z.left - m, z.right + m)
+		const y = U.clamp(base[1] + nudgeOff[1], z.bottom - m, z.top + m)
 		placeCursor(x, y, z.z)
 	}
 
@@ -2585,6 +2660,8 @@ const Batting = (function () {
 	}
 	function enter(pid) {
 		batter = pid
+		nudgeOff = [0, 0]
+		lastAim = null
 		U.call("setClientOptions", [pid, { speedMultiplier: 0, jumpAmount: 0, canChange: false, crosshairText: "" }])
 		setupView(pid)
 		createCursor()
@@ -2952,6 +3029,10 @@ const Batting = (function () {
 		exit: exit,
 		swing: swing,
 		npcSwing: npcSwing,
+		nudge: nudge,
+		cursorPos: function () {
+			return cursor
+		},
 		finishFor: finishFor,
 		activeBall: function () {
 			return active
@@ -4202,7 +4283,8 @@ const UI = (function () {
 		CAT_LOADOUT = "bb_loadout",
 		CAT_CPU = "bb_cpu",
 		CAT_SKILL = "bb_skill",
-		CAT_SHOP = "bb_shop"
+		CAT_SHOP = "bb_shop",
+		CAT_BENCH = "bb_bench"
 
 	// ---------------- 役割とボタン ----------------
 	function buttons(role, pid) {
@@ -4216,6 +4298,10 @@ const UI = (function () {
 			const bb = [
 				{ id: "swing", icon: "baseball-bat-ball", keycode: K.SWING, description: L(pid, "スイング（左クリックでもOK・右クリック=強振）", "Swing (left click, right click = power)") },
 				{ id: "hand", icon: "arrows-left-right", keycode: K.HAND, description: L(pid, "右打席/左打席", "Bat right/left") },
+				{ id: "aimUp", icon: "arrow-up", keycode: K.AIM_UP, description: L(pid, "カーソルを上へ（視点で動かない時の補助）", "Cursor up (if the mouse doesn't move it)") },
+				{ id: "aimDown", icon: "arrow-down", keycode: K.AIM_DOWN, description: L(pid, "カーソルを下へ", "Cursor down") },
+				{ id: "aimLeft", icon: "arrow-left", keycode: K.PREV, description: L(pid, "カーソルを左へ", "Cursor left") },
+				{ id: "aimRight", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "カーソルを右へ", "Cursor right") },
 			]
 			if (!inMatch) bb.push({ id: "cpumode", icon: "robot", keycode: K.CPU_MODE, description: L(pid, "CPUの球種を切替", "CPU pitch type") }, leave("打席を外す", "Leave the box"))
 			bb.push(menu)
@@ -4226,6 +4312,8 @@ const UI = (function () {
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },
 				{ id: "next", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "次の球種", "Next pitch") },
 				{ id: "hand", icon: "hand", keycode: K.HAND, description: L(pid, "右投げ/左投げ", "Throw right/left") },
+				{ id: "aimUp", icon: "arrow-up", keycode: K.AIM_UP, description: L(pid, "狙いを高めに", "Aim higher") },
+				{ id: "aimDown", icon: "arrow-down", keycode: K.AIM_DOWN, description: L(pid, "狙いを低めに", "Aim lower") },
 			]
 			if (!inMatch) pb.push(leave("マウンドを降りる", "Leave the mound"))
 			pb.push(menu)
@@ -4699,6 +4787,23 @@ const UI = (function () {
 		})
 	}
 
+	// ベンチの Code Block：ミニゲーム選択（スタジアムを使うものは除く）
+	function openBenchMenu(pid) {
+		U.call("configureShopCategoryForPlayer", [pid, CAT_BENCH, { customTitle: L(pid, "ベンチ: ミニゲーム", "Dugout: Minigames"), sortPriority: 200 }])
+		const gs = Minigames.list()
+		for (let i = 0; i < gs.length; i++) {
+			const g = gs[i]
+			if (g.field) continue
+			item(pid, CAT_BENCH, "bm_" + g.id, {
+				image: ["Arrow", "Snowball", "Compass", "Diamond", "Gold Bar", "Iron Bar", "Book"][i % 7],
+				customTitle: Minigames.title(g, pid),
+				description: L(pid, g.descJa, g.descEn) + L(pid, "\n打順が近づくと自動でベンチ/ネクストに戻ります", "\nYou'll be sent back when your turn comes"),
+				buyButtonText: L(pid, "プレイ", "Play"),
+				sortPriority: 90 - i,
+			})
+		}
+		U.call("openShop", [pid, false, CAT_BENCH])
+	}
 	function openLab(pid) {
 		buildShop(pid)
 		U.call("openShop", [pid, false, CAT_LAB])
@@ -4757,6 +4862,12 @@ const UI = (function () {
 			if (key === "ab_buy") result(pid, Profile.buyAp(pid))
 			else if (key === "ab_reset") result(pid, Profile.resetAbil(pid))
 			else if (key.indexOf("ab_") === 0) result(pid, Profile.setVal(pid, key.slice(3), num(val)))
+		} else if (cat === CAT_BENCH && key.indexOf("bm_") === 0) {
+			if (!Match.inBench(pid)) msg(pid, L(pid, "ベンチで待機中のときだけ使えます", "Only available while waiting in the dugout"), "#ff9f9f")
+			else {
+				Minigames.start(pid, key.slice(3))
+			}
+			return
 		} else if (cat === CAT_SKILL && key.indexOf("sk_") === 0) {
 			result(pid, Profile.unlockSkill(pid, key.slice(3)))
 		} else if (cat === CAT_SHOP) {
@@ -4839,6 +4950,7 @@ const UI = (function () {
 		setDraft: setDraft,
 		buildShop: buildShop,
 		openLab: openLab,
+		openBenchMenu: openBenchMenu,
 		openMenu: openMenu,
 		menuAction: menuAction,
 		onShop: onShop,
@@ -5187,6 +5299,7 @@ onPlayerClick = function (playerId, wasAltClick) {
 		else if (r === "pitcher") Pitching.humanThrow(playerId)
 		else if (r === "mini") Minigames.onClick(playerId, !!wasAltClick)
 		else if (r === "fielder") Match.onFielderClick(playerId)
+		else if (r === "team") Match.onBenchClick(playerId) // ベンチの Code Block
 	} catch (e) {
 		U.warn("click", e)
 	}
@@ -5208,6 +5321,10 @@ onPlayerPressedButton = function (playerId, buttonId) {
 		else if (buttonId === "prev") r === "mini" ? Minigames.cyclePitch(playerId, -1) : Pitching.cycle(playerId, -1)
 		else if (buttonId === "next") r === "mini" ? Minigames.cyclePitch(playerId, 1) : Pitching.cycle(playerId, 1)
 		else if (buttonId === "hand") BB_command(playerId, "hand")
+		else if (buttonId === "aimUp") r === "pitcher" ? Pitching.nudge(playerId, 0, 1) : Batting.nudge(playerId, 0, 1)
+		else if (buttonId === "aimDown") r === "pitcher" ? Pitching.nudge(playerId, 0, -1) : Batting.nudge(playerId, 0, -1)
+		else if (buttonId === "aimLeft") Batting.nudge(playerId, 1, 0)
+		else if (buttonId === "aimRight") Batting.nudge(playerId, -1, 0)
 		if (r !== UI.role(playerId)) UI.refreshHud(playerId)
 	} catch (e) {
 		U.warn("button", e)
@@ -6834,10 +6951,12 @@ const Match = (function () {
 			return no + L(p, "番 ", ". ") + mname(m, p) + "（" + tname(B.key, p) + " " + posName(m.pos, p) + "）"
 		}, 1500)
 		// ネクストバッター（打順が近づいたら案内）
+		onDeckPid = null
 		const nx = B.lineup[(B.idx + 1) % n]
 		if (nx !== m && nx.pid !== null && online(nx.pid) && onBase(nx) === -1) {
 			if (Minigames.activeOf(nx.pid)) Minigames.stop(nx.pid, true)
 			Game.tp(nx.pid, Field.onDeck(sideOf(B.key)))
+			onDeckPid = nx.pid
 			UI.setRole(nx.pid, "team")
 			U.flash(nx.pid, "middleTextLower", L(nx.pid, "ネクストバッター！ サークルで準備", "On deck! Get ready in the circle"), 2200)
 		}
@@ -7553,6 +7672,51 @@ const Match = (function () {
 	}
 
 	// ---------------- tick ----------------
+	// ---------------- ベンチ（攻撃中で出番待ちの人間はダグアウトから出られない） ----------------
+	let onDeckPid = null
+	let benchAt = 0
+	let codeAt = 0
+	const benchCd = {} // pid -> Code Block メニューを開いた時刻
+	function benchWaiting(m) {
+		return !!(m && m.pid !== null && online(m.pid) && m.team === bk() && cur !== m && onBase(m) === -1 && m.pid !== onDeckPid && !Minigames.activeOf(m.pid) && UI.role(m.pid) === "team")
+	}
+	function tickBench(t) {
+		if (t - codeAt > 5000) {
+			codeAt = t
+			Field.ensureCodeBlocks()
+		}
+		const B = teams[bk()]
+		const side = sideOf(B.key)
+		const hb = humans(B)
+		for (let i = 0; i < hb.length; i++) {
+			const m = hb[i]
+			if (!benchWaiting(m)) continue
+			const pos = U.call("getPosition", [m.pid], null)
+			if (!pos) continue
+			if (!Field.inDugout(side, pos)) {
+				Game.tp(m.pid, Field.bench(side))
+				U.flash(m.pid, "middleTextLower", L(m.pid, "⚾ 攻撃中はベンチで待機！ ベンチ奥の Code Block でミニゲームへ", "⚾ Stay in the dugout while batting! Use the Code Block at the back for minigames"), 2000)
+				continue
+			}
+			// Code Block のすぐ横に立ってもメニューを開く（クリックが拾えない環境の予備）
+			const c = Field.codeBlockPos(side)
+			if (U.dist(pos, [c[0] + 0.5, c[1], c[2] + 0.5]) < 1.3 && t - (benchCd[m.pid] || 0) > 6000) openBenchMenu(m.pid)
+		}
+	}
+	// Code Block をクリック/接近 → ミニゲーム選択
+	function openBenchMenu(pid) {
+		benchCd[pid] = now()
+		UI.openBenchMenu(pid)
+	}
+	function onBenchClick(pid) {
+		const m = memberOf(pid)
+		if (!active() || !benchWaiting(m)) return false
+		const ti = U.call("getPlayerTargetInfo", [pid], null)
+		const c = Field.codeBlockPos(sideOf(m.team))
+		if (!ti || !ti.position || Math.abs(ti.position[0] - c[0]) > 0.5 || Math.abs(ti.position[1] - c[1]) > 0.5 || Math.abs(ti.position[2] - c[2]) > 0.5) return false
+		openBenchMenu(pid)
+		return true
+	}
 	function tick(t) {
 		if (state === "countdown") tickCountdown(t)
 		if (state !== "playing") return
@@ -7564,6 +7728,10 @@ const Match = (function () {
 			}
 		}
 		if (!cur && !pending && !changing && t >= nextAt) nextBatter()
+		if (t - benchAt > 400) {
+			benchAt = t
+			tickBench(t)
+		}
 		// 守備モードB の人間が勝手に場外へ行かないよう、マウンド上の人間投手は Pitching が固定
 		if (t - hudAt > 2000) {
 			hudAt = t
@@ -7658,6 +7826,10 @@ const Match = (function () {
 		onPitchResult: onPitchResult,
 		onBattedResult: onBattedResult,
 		fielderMod: fielderMod,
+		onBenchClick: onBenchClick,
+		inBench: function (pid) {
+			return active() && benchWaiting(memberOf(pid))
+		},
 		chance: chance,
 		intimidated: intimidated,
 		restoreStamina: restoreStamina,

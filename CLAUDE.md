@@ -74,6 +74,10 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
   ランク S90 A80 B70 C60 D50 E40 F30 G0（`Profile.rankOf/rankColor`）。NPC は難易度1〜4 → lv 1/3/5/7。1AP=5pt。
 - 特殊能力 `Profile.SKILLS`（コイン or 実績で解放、最大5個装備）、専用道具 `Profile.GEAR`（バット=スロット0のクラブ、グラブ=スロット48、スパイク=50）、
   消耗アイテム `Profile.ITEMS`。[B] の「能力」「特殊能力」「ショップ」カテゴリ。
+- 打者カーソル: fixed カメラ中は視線の起点を `Field.batterCamera` にそろえる（camPos が頭の位置でもズレない）。向きが取れない間は最後の位置/ゾーン中央に出し、↑↓←→ で微調整（`CFG.BAT.NUDGE_STEP`）。
+  投手: 向きが取れない間は最後の狙い、↑↓で高さ補正、投げられない間のクリックは `CFG.PITCH.QUEUE_MS` だけ予約して自動投球。
+- ベンチ: 攻撃中で出番待ち（role "team"・打席/塁上/ネクストでない・ミニゲーム外）はダグアウト外に出ると `Field.bench` に戻される（`Match.tickBench`）。
+  ダグアウト奥の `Code Block`（`Field.codeBlockPos`、既存球場にも自動設置）をクリック or 横に立つと `UI.openBenchMenu` でミニゲーム選択。
 - 文言はすべて `L(pid, "日本語", "English")`。全員向けは `L_each(fn)`。言語は Profile.lang（/lang・[J]・ロビーの白パッド）。
 - 調子(1〜5)は連続成功で上がり、報酬倍率・打球初速・制球に影響（`CFG.CONDITION`）。
 - 原点 `origin` = ホームベース位置の **地面ブロック**。ホーム→センターが **+Z**、捕手から見て左(三塁/レフト)が **+X**。

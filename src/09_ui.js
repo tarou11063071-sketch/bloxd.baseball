@@ -23,7 +23,8 @@ const UI = (function () {
 		CAT_LOADOUT = "bb_loadout",
 		CAT_CPU = "bb_cpu",
 		CAT_SKILL = "bb_skill",
-		CAT_SHOP = "bb_shop"
+		CAT_SHOP = "bb_shop",
+		CAT_BENCH = "bb_bench"
 
 	// ---------------- 役割とボタン ----------------
 	function buttons(role, pid) {
@@ -37,6 +38,10 @@ const UI = (function () {
 			const bb = [
 				{ id: "swing", icon: "baseball-bat-ball", keycode: K.SWING, description: L(pid, "スイング（左クリックでもOK・右クリック=強振）", "Swing (left click, right click = power)") },
 				{ id: "hand", icon: "arrows-left-right", keycode: K.HAND, description: L(pid, "右打席/左打席", "Bat right/left") },
+				{ id: "aimUp", icon: "arrow-up", keycode: K.AIM_UP, description: L(pid, "カーソルを上へ（視点で動かない時の補助）", "Cursor up (if the mouse doesn't move it)") },
+				{ id: "aimDown", icon: "arrow-down", keycode: K.AIM_DOWN, description: L(pid, "カーソルを下へ", "Cursor down") },
+				{ id: "aimLeft", icon: "arrow-left", keycode: K.PREV, description: L(pid, "カーソルを左へ", "Cursor left") },
+				{ id: "aimRight", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "カーソルを右へ", "Cursor right") },
 			]
 			if (!inMatch) bb.push({ id: "cpumode", icon: "robot", keycode: K.CPU_MODE, description: L(pid, "CPUの球種を切替", "CPU pitch type") }, leave("打席を外す", "Leave the box"))
 			bb.push(menu)
@@ -47,6 +52,8 @@ const UI = (function () {
 				{ id: "prev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "前の球種", "Previous pitch") },
 				{ id: "next", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "次の球種", "Next pitch") },
 				{ id: "hand", icon: "hand", keycode: K.HAND, description: L(pid, "右投げ/左投げ", "Throw right/left") },
+				{ id: "aimUp", icon: "arrow-up", keycode: K.AIM_UP, description: L(pid, "狙いを高めに", "Aim higher") },
+				{ id: "aimDown", icon: "arrow-down", keycode: K.AIM_DOWN, description: L(pid, "狙いを低めに", "Aim lower") },
 			]
 			if (!inMatch) pb.push(leave("マウンドを降りる", "Leave the mound"))
 			pb.push(menu)
@@ -520,6 +527,23 @@ const UI = (function () {
 		})
 	}
 
+	// ベンチの Code Block：ミニゲーム選択（スタジアムを使うものは除く）
+	function openBenchMenu(pid) {
+		U.call("configureShopCategoryForPlayer", [pid, CAT_BENCH, { customTitle: L(pid, "ベンチ: ミニゲーム", "Dugout: Minigames"), sortPriority: 200 }])
+		const gs = Minigames.list()
+		for (let i = 0; i < gs.length; i++) {
+			const g = gs[i]
+			if (g.field) continue
+			item(pid, CAT_BENCH, "bm_" + g.id, {
+				image: ["Arrow", "Snowball", "Compass", "Diamond", "Gold Bar", "Iron Bar", "Book"][i % 7],
+				customTitle: Minigames.title(g, pid),
+				description: L(pid, g.descJa, g.descEn) + L(pid, "\n打順が近づくと自動でベンチ/ネクストに戻ります", "\nYou'll be sent back when your turn comes"),
+				buyButtonText: L(pid, "プレイ", "Play"),
+				sortPriority: 90 - i,
+			})
+		}
+		U.call("openShop", [pid, false, CAT_BENCH])
+	}
 	function openLab(pid) {
 		buildShop(pid)
 		U.call("openShop", [pid, false, CAT_LAB])
@@ -578,6 +602,12 @@ const UI = (function () {
 			if (key === "ab_buy") result(pid, Profile.buyAp(pid))
 			else if (key === "ab_reset") result(pid, Profile.resetAbil(pid))
 			else if (key.indexOf("ab_") === 0) result(pid, Profile.setVal(pid, key.slice(3), num(val)))
+		} else if (cat === CAT_BENCH && key.indexOf("bm_") === 0) {
+			if (!Match.inBench(pid)) msg(pid, L(pid, "ベンチで待機中のときだけ使えます", "Only available while waiting in the dugout"), "#ff9f9f")
+			else {
+				Minigames.start(pid, key.slice(3))
+			}
+			return
 		} else if (cat === CAT_SKILL && key.indexOf("sk_") === 0) {
 			result(pid, Profile.unlockSkill(pid, key.slice(3)))
 		} else if (cat === CAT_SHOP) {
@@ -660,6 +690,7 @@ const UI = (function () {
 		setDraft: setDraft,
 		buildShop: buildShop,
 		openLab: openLab,
+		openBenchMenu: openBenchMenu,
 		openMenu: openMenu,
 		menuAction: menuAction,
 		onShop: onShop,

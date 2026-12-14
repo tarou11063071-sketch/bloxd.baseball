@@ -201,6 +201,9 @@ const Pitching = (function () {
 	}
 	function clearHuman() {
 		human = null
+		queued = null
+		aimRaw = null
+		aimNudgeY = 0
 		Field.placeNpc(false)
 		if (aimId !== null) U.call("deleteEntity", [aimId])
 		aimId = null
@@ -208,6 +211,7 @@ const Pitching = (function () {
 		scheduleNext(CFG.PITCH.FIRST_PITCH_MS)
 	}
 	function createAim(pid) {
+		lastAimSig = ""
 		if (aimId !== null) U.call("deleteEntity", [aimId])
 		aimId = U.call(
 			"attemptCreateMeshEntity",
@@ -222,17 +226,33 @@ const Pitching = (function () {
 		U.call("setTargetedPlayerSettingForEveryone", [aimId, "canSee", false, true])
 		U.call("setOtherEntitySetting", [pid, aimId, "canSee", true])
 	}
+	let aimRaw = null // 視点から求めた狙い（向きが取れない間は最後の値を使う）
+	let aimNudgeY = 0 // ↑↓キーでの高さ補正
+	let queued = null // 投げられない間に押されたクリック（解禁されたら自動で投げる）
+	let lastAimSig = ""
+	function nudge(pid, dx, dy) {
+		if (pid !== human) return
+		aimNudgeY = U.clamp(aimNudgeY + dy * CFG.BAT.NUDGE_STEP, -0.6, 0.6)
+		updateAim()
+	}
 	function updateAim() {
 		if (human === null || !Field.isReady()) return
-		const f = U.call("getPlayerFacingInfo", [human], null)
-		if (!f || !f.camPos || !f.dir) return
 		const z = Field.zone()
-		if (f.dir[2] > -0.05) return // ホームの方を向いていない
-		const s = (z.z - f.camPos[2]) / f.dir[2]
-		const x = U.clamp(f.camPos[0] + f.dir[0] * s, z.left - z.halfW * 0.9, z.right + z.halfW * 0.9)
-		const y = U.clamp(f.camPos[1] + f.dir[1] * s, z.bottom - z.halfH * 0.7, z.top + z.halfH * 0.7)
+		const f = U.call("getPlayerFacingInfo", [human], null)
+		if (f && f.camPos && f.dir && f.dir[2] < -0.05) {
+			const s = (z.z - f.camPos[2]) / f.dir[2]
+			aimRaw = [f.camPos[0] + f.dir[0] * s, f.camPos[1] + f.dir[1] * s]
+		}
+		const base = aimRaw || [z.cx, z.cy] // ホームを向いていなくても狙いはゾーン中央から
+		const x = U.clamp(base[0], z.left - z.halfW * 0.9, z.right + z.halfW * 0.9)
+		const y = U.clamp(base[1] + aimNudgeY, z.bottom - z.halfH * 0.7, z.top + z.halfH * 0.7)
 		aimPoint = [x, y, z.z]
-		if (aimId !== null) U.call("setPosition", [aimId, x, y + CFG.MESH_Y_OFFSET, z.z + 0.5])
+		// 位置がほぼ同じなら送らない（通信量を抑えてカクつきを減らす）
+		const sig = Math.round(x * 100) + "," + Math.round(y * 100)
+		if (aimId !== null && sig !== lastAimSig) {
+			lastAimSig = sig
+			U.call("setPosition", [aimId, x, y + CFG.MESH_Y_OFFSET, z.z + 0.5])
+		}
 	}
 	function humanThrow(pid) {
 		if (pid !== human) return
@@ -240,15 +260,16 @@ const Pitching = (function () {
 			U.flash(pid, "middleTextLower", L(pid, "打者を待っています…", "Waiting for the batter..."), 700)
 			return
 		}
+		if (windup) return // 投球モーション中の連打は無視
 		if (!isIdle() || U.now() < nextPitchAt) {
-			U.flash(pid, "middleTextLower", L(pid, "まだ投げられません（前の投球の判定中）", "Not yet - previous pitch in play"), 700)
+			// 先行入力：投げられるようになったら自動で投げる
+			queued = { pid: pid, until: U.now() + CFG.PITCH.QUEUE_MS }
+			U.flash(pid, "middleTextLower", L(pid, "次の投球を予約しました", "Next pitch queued"), 600)
 			return
 		}
-		if (!aimPoint) updateAim()
-		if (!aimPoint) {
-			U.flash(pid, "middleTextLower", L(pid, "ホームベースの方を向いて狙いを定めてください", "Face home plate to aim"), 1200)
-			return
-		}
+		queued = null
+		updateAim()
+		if (!aimPoint) return
 		const def = currentPitch(pid)
 		const sc = CFG.PITCH.CONTROL_SCATTER * Profile.condMult(pid, "CONTROL_MULT") * Profile.abilEff(pid, "control") * (Game.matchActive() ? Match.pitchMods().scatter : 1)
 		const target = [aimPoint[0] + U.rand(-sc, sc), aimPoint[1] + U.rand(-sc, sc), aimPoint[2]]
@@ -265,6 +286,8 @@ const Pitching = (function () {
 	function tick(t) {
 		if (windup && t >= windup.releaseAt) release()
 		updateAim()
+		if (queued && (queued.pid !== human || t > queued.until)) queued = null
+		if (queued && !windup && isIdle() && t >= nextPitchAt && (!Game.matchActive() || Game.atBat())) humanThrow(queued.pid)
 		enforcePitcherSpot()
 		const b = Game.batter()
 		if (human === null && Game.atBat() && Field.isReady() && isIdle() && t >= nextPitchAt) {
@@ -301,6 +324,7 @@ const Pitching = (function () {
 			return human
 		},
 		humanThrow: humanThrow,
+		nudge: nudge,
 		abort: abort,
 		knownMeshIds: function () {
 			return aimId !== null ? [aimId] : []
