@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-14T08:49:38.145Z
+// Built: 2026-12-14T08:54:23.491Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -391,7 +391,7 @@ const CFG = {
 	// メッシュの位置補正（Bloxd のメッシュ原点が中心でない場合にここで調整）
 	MESH_Y_OFFSET: 0,
 	// バット（13_bats.js）
-	BATS: { ITEM: "Wood Club", SLOT: 0, SWING_MS: 260, LEN: 0.86, WIDTH: 0.07, COLOR: "#b07a3c", EMISSIVE: "#3a2410" },
+	BATS: { ITEM: "Wood Club", SLOT: 0, SWING_MS: 150, FOLLOW_MS: 150, LEN: 0.86, WIDTH: 0.07, COLOR: "#b07a3c", EMISSIVE: "#3a2410" },
 
 	// ---------------- ボール ----------------
 	BALL: {
@@ -8531,12 +8531,12 @@ const Bats = (function () {
 	function swingAnim(side) {
 		const s = tw(side)
 		return {
-			animationDurationMs: C.SWING_MS + 250,
+			animationDurationMs: C.SWING_MS + C.FOLLOW_MS, // 前半(SWING_MS)でミートまで振り切る
 			loop: false,
 			nodeAnimations: {
-				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 1.3 * s, 0] }, { timeFraction: 0.45, rotation: [0, 0.2 * s, 0] }, { timeFraction: 0.75, rotation: [0, -0.9 * s, 0] }, { timeFraction: 1, rotation: [0, -1.1 * s, 0] }] },
-				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [-1.35, 0.5 * s, 0.25 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0, 0] }, { timeFraction: 0.75, rotation: [-1.7, -0.5 * s, -0.6 * s] }, { timeFraction: 1, rotation: [-2.4, -0.6 * s, -0.8 * s] }] },
-				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [-1.45, 0.9 * s, 0.75 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0.2 * s, 0.1 * s] }, { timeFraction: 0.75, rotation: [-1.6, -0.4 * s, -0.4 * s] }, { timeFraction: 1, rotation: [-2.3, -0.5 * s, -0.6 * s] }] },
+				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 1.3 * s, 0] }, { timeFraction: 0.3, rotation: [0, 0.2 * s, 0] }, { timeFraction: 0.5, rotation: [0, -0.9 * s, 0] }, { timeFraction: 1, rotation: [0, -1.1 * s, 0] }] },
+				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [-1.35, 0.5 * s, 0.25 * s] }, { timeFraction: 0.3, rotation: [-1.5, 0, 0] }, { timeFraction: 0.5, rotation: [-1.7, -0.5 * s, -0.6 * s] }, { timeFraction: 1, rotation: [-2.4, -0.6 * s, -0.8 * s] }] },
+				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [-1.45, 0.9 * s, 0.75 * s] }, { timeFraction: 0.3, rotation: [-1.5, 0.2 * s, 0.1 * s] }, { timeFraction: 0.5, rotation: [-1.6, -0.4 * s, -0.4 * s] }, { timeFraction: 1, rotation: [-2.3, -0.5 * s, -0.6 * s] }] },
 			},
 		}
 	}
@@ -8561,7 +8561,7 @@ const Bats = (function () {
 	}
 	function swingPlayer(pid, side) {
 		animate(pid, swingAnim(side || 1))
-		U.after(C.SWING_MS + 450, function () {
+		U.after(C.SWING_MS + C.FOLLOW_MS + 200, function () {
 			if (pid in saved) animate(pid, stanceAnim(side || 1))
 		})
 	}
@@ -8615,7 +8615,7 @@ const Bats = (function () {
 		n.until = t + C.SWING_MS
 		if (n.person !== null && n.person !== undefined) {
 			animate(n.person, swingAnim(n.side))
-			U.after(C.SWING_MS + 600, function () {
+			U.after(C.SWING_MS + C.FOLLOW_MS + 300, function () {
 				if (npcs[key] === n) animate(n.person, stanceAnim(n.side))
 			})
 		}
@@ -8629,7 +8629,7 @@ const Bats = (function () {
 			if (f >= 1) {
 				pose(n, 1)
 				// フォロースルーで少し止めてから構えに戻る
-				if (t - n.swingAt >= C.SWING_MS + 600) {
+				if (t - n.swingAt >= C.SWING_MS + C.FOLLOW_MS + 300) {
 					n.swingAt = 0
 					pose(n, 0)
 				}

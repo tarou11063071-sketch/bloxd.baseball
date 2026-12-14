@@ -113,7 +113,7 @@ const CFG = {
 	// メッシュの位置補正（Bloxd のメッシュ原点が中心でない場合にここで調整）
 	MESH_Y_OFFSET: 0,
 	// バット（13_bats.js）
-	BATS: { ITEM: "Wood Club", SLOT: 0, SWING_MS: 260, LEN: 0.86, WIDTH: 0.07, COLOR: "#b07a3c", EMISSIVE: "#3a2410" },
+	BATS: { ITEM: "Wood Club", SLOT: 0, SWING_MS: 150, FOLLOW_MS: 150, LEN: 0.86, WIDTH: 0.07, COLOR: "#b07a3c", EMISSIVE: "#3a2410" },
 
 	// ---------------- ボール ----------------
 	BALL: {
