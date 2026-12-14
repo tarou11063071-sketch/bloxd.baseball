@@ -44,6 +44,7 @@ const Match = (function () {
 	let part = {} // pid -> team（報酬対象）
 	let stealIntent = {}
 	let fielderMeshes = []
+	let fielderMeshPos = {} // pos -> メッシュID（打った後のプレーで動かす）
 	let runnerMeshes = [null, null, null]
 	let batterMesh = null
 	let runnerPids = {}
@@ -420,7 +421,7 @@ const Match = (function () {
 		if (!helped["f" + m.pid]) {
 			helped["f" + m.pid] = true
 			const B = Profile.get(m.pid).fmode === "B"
-			U.call("sendMessage", [m.pid, B ? L(m.pid, "🧤 守備モードB: 打球に走り寄って捕球！ ゴロを捕ったらクリックで一塁へ送球", "🧤 Fielding mode B: run to the ball to catch it! After fielding a grounder, click to throw to first") : L(m.pid, "🧤 守備モードA: 守備は自動。「ファインプレーチャンス！」が出たらすぐクリック！", "🧤 Fielding mode A: fielding is automatic. Click fast when 'Fine play chance!' appears!"), { color: "#9fd3ff" }])
+			U.call("sendMessage", [m.pid, B ? L(m.pid, "🧤 守備モードB: 打球に走り寄って捕球！ 捕ったらクリックで送球（一番アウトにしやすい塁へ自動で投げます）", "🧤 Fielding mode B: run to the ball and catch it! Click to throw (it picks the best base automatically)") : L(m.pid, "🧤 守備モードA: 打球が飛んだら自動で追いかけ、捕って送球します", "🧤 Fielding mode A: you'll automatically chase, field and throw"), { color: "#9fd3ff" }])
 		}
 	}
 	function mkPerson(pos, name) {
@@ -436,13 +437,17 @@ const Match = (function () {
 	function refreshFielderMeshes() {
 		for (let i = 0; i < fielderMeshes.length; i++) delMesh(fielderMeshes[i])
 		fielderMeshes = []
+		fielderMeshPos = {}
 		if (!active() || !teams) return
 		const F = teams[fk()]
 		for (let i = 0; i < F.members.length; i++) {
 			const m = F.members[i]
 			if (m.pid !== null || m.pos === "P" || m.pos === "C") continue // 投手はCPU投手メッシュ、捕手は打者視点のじゃまになるので出さない
 			const id = mkPerson(fielderSpot(m.pos), m.nja + " (" + m.pos + ")")
-			if (id !== null) fielderMeshes.push(id)
+			if (id !== null) {
+				fielderMeshes.push(id)
+				fielderMeshPos[m.pos] = id
+			}
 		}
 	}
 	function showNpcBatter() {
@@ -1007,6 +1012,7 @@ const Match = (function () {
 		if (k === "single") return L(p, "ヒット！", "Single!")
 		if (k === "double") return L(p, "ツーベース！", "Double!")
 		if (k === "triple") return L(p, "スリーベース！！", "Triple!!")
+		if (k === "fc") return L(p, "フィルダースチョイス", "Fielder's choice")
 		if (k === "hr") return L(p, "ホームラン！！", "HOME RUN!!")
 		return L(p, "ファウル", "Foul")
 	}
@@ -1016,6 +1022,7 @@ const Match = (function () {
 		const pp = s.pitcherId
 		const ms = res.kind === "hr" ? 2600 : 1500
 		tellAll("middleTextUpper", function (p) {
+			if (res.labelFn) return res.labelFn(p)
 			return p === bm.pid ? res.label : kindLabel(res, p) + (res.distM ? "  " + res.distM + "m" : "")
 		}, ms)
 		tellAll("middleTextLower", function (p) {
@@ -1029,6 +1036,7 @@ const Match = (function () {
 			updateBoard()
 			return
 		}
+		if (res.play) return applyPlay(s, res, bm, pp)
 		const bst = bm.pid ? stat(bm.pid) : null
 		const pst = bm.pid ? Profile.stats(bm.pid) : null
 		if (bst) {
@@ -1111,6 +1119,100 @@ const Match = (function () {
 			addRuns(runs)
 		}
 		endPA(delay)
+	}
+
+	// ---------------- 打った後のプレー（Play）との連携 ----------------
+	// 守備側9人・走者・打者走者の情報を渡す（一人一人が Play の中で自律的に動く）
+	function playSetup(s) {
+		if (!active() || s.paId !== paSeq || !cur || !teams) return null
+		const F = teams[fk()]
+		const fielders = []
+		for (let i = 0; i < F.members.length; i++) {
+			const m = F.members[i]
+			const at = m.pos === "P" ? Field.pitcherStand() : m.pos === "C" ? Play.spotOf("C") : fielderSpot(m.pos)
+			const hum = m.pid !== null && online(m.pid)
+			const f = Play.npcFielder(m.pos, at, abilLv(m, "defense"), hum ? null : fielderMeshPos[m.pos] === undefined ? null : fielderMeshPos[m.pos])
+			f.speed = abilEffM(m, "speed")
+			f.reach = CFG.PLAY.REACH * abilEffM(m, "defense")
+			f.arm = CFG.PLAY.THROW_SPEED * abilEffM(m, "arm")
+			f.react *= hum ? 1 : 1.25 - 0.1 * m.skill
+			f.name = m.nja
+			if (hum) {
+				f.pid = m.pid
+				f.needMesh = false
+				f.mode = m.pos !== "P" && Profile.get(m.pid).fmode === "B" ? "B" : "A"
+				const q = U.call("getPosition", [m.pid], null)
+				if (q && f.mode === "B") f.p = [q[0], q[1], q[2]]
+			}
+			fielders.push(f)
+		}
+		const runners = []
+		for (let i = 0; i < 3; i++) {
+			const r = bases[i]
+			if (!r) continue
+			delMesh(runnerMeshes[i]) // 塁上のNPCメッシュは Play の走るメッシュに置き換え
+			runnerMeshes[i] = null
+			const hp = r.m.pid !== null && online(r.m.pid) ? r.m.pid : null
+			runners.push({ ref: r, m: r.m, pid: hp, speed: abilEffM(r.m, "speed"), base: i, steal: !!(r.m.pid && stealIntent[r.m.pid]), name: r.m.nja })
+		}
+		// ベンチで待っている人も中継カメラで見られる
+		const cams = humans(teams[bk()])
+			.filter(function (m) {
+				return benchWaiting(m)
+			})
+			.map(function (m) {
+				return m.pid
+			})
+		return { fielders: fielders, runners: runners, batter: { ref: { m: cur }, m: cur, pid: null, speed: abilEffM(cur, "speed"), name: cur.nja }, outs: outs, cams: cams }
+	}
+	// プレーの結果を試合に反映（アウト・得点・塁・成績）
+	function applyPlay(s, res, bm, pp) {
+		const P = res.play
+		const bst = bm.pid ? stat(bm.pid) : null
+		const pst = bm.pid ? Profile.stats(bm.pid) : null
+		const hit = ["single", "double", "triple", "hr"].indexOf(res.kind) !== -1
+		if (bst && !P.sacFly) {
+			bst.ab++
+			pst.ab++
+		}
+		outs += P.outs
+		if (pp && memberOf(pp)) stat(pp).outs += P.outs
+		for (let i = 0; i < P.outBy.length; i++) {
+			const o = P.outBy[i]
+			if (!memberOf(o.pid)) continue
+			if (o.pid !== pp) stat(o.pid).outs += o.outs
+			if (o.fine) {
+				stat(o.pid).fine++
+				Profile.stats(o.pid).fine++
+			}
+		}
+		if (bm.pid) Profile.onAttempt(bm.pid, hit)
+		if (hit && bst) {
+			bst.h++
+			pst.h++
+			if (res.kind === "hr") {
+				bst.hr++
+				pst.hr++
+			}
+			if (res.distM && res.distM > pst.best) pst.best = res.distM
+		}
+		bases = [P.bases[0] || null, P.bases[1] || null, P.bases[2] || null]
+		for (let i = 0; i < P.scorers.length; i++) scored(P.scorers[i])
+		const runs = P.runs
+		if (bst && !P.dp) {
+			bst.rbi += runs
+			pst.rbi += runs
+		}
+		if (P.sacFly)
+			tellAll("middleTextLower", function (p) {
+				return L(p, "タッチアップ！ 犠牲フライ", "Tag up! Sacrifice fly")
+			}, 1500)
+		addRuns(runs)
+		if (hit && bm.pid) {
+			const C = CFG.SOUNDS.CHEER
+			U.call("playSound", [bm.pid, C[0], C[1] * 0.6, C[2]])
+		}
+		endPA(MC.PA_GAP_MS)
 	}
 
 	// ---------------- 人間の守備 ----------------
@@ -1362,6 +1464,7 @@ const Match = (function () {
 		U.call("sendMessage", [pid, "💰 +" + coin + L(pid, "コイン  ", " coins  ") + "⭐ +" + xp + "XP  🔷 +" + ap + L(pid, "能力ポイント（[B]→能力で割り振り）", " ability points ([B] → Abilities)") + "  x" + U.round1(mult), { color: "#7cff6b" }])
 	}
 	function cleanup() {
+		Play.abortAll()
 		Pitching.abort()
 		const h = Pitching.human()
 		if (h !== null) {
@@ -1551,6 +1654,7 @@ const Match = (function () {
 		onPitchResult: onPitchResult,
 		onBattedResult: onBattedResult,
 		fielderMod: fielderMod,
+		playSetup: playSetup,
 		onBenchClick: onBenchClick,
 		inBench: function (pid) {
 			return active() && benchWaiting(memberOf(pid))

@@ -334,9 +334,11 @@ onPlayerClick = function (playerId, wasAltClick) {
 	try {
 		const r = UI.role(playerId)
 		if (r === "batter") Batting.swing(playerId, !!wasAltClick)
-		else if (r === "pitcher") Pitching.humanThrow(playerId)
+		else if (r === "pitcher" && !Play.humanThrow(playerId)) Pitching.humanThrow(playerId)
 		else if (r === "mini") Minigames.onClick(playerId, !!wasAltClick)
-		else if (r === "fielder") Match.onFielderClick(playerId)
+		else if (r === "fielder") {
+			if (!Play.humanThrow(playerId)) Match.onFielderClick(playerId)
+		}
 		else if (r === "team") Match.onBenchClick(playerId) // ベンチの Code Block
 	} catch (e) {
 		U.warn("click", e)

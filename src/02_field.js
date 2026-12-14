@@ -23,6 +23,13 @@ const Field = (function () {
 	let npcId = null
 	let lampCache = ""
 	let originWaitStarted = false
+	// 生成し終わったチャンクの記録（サーバーに入り直しても、終わった所は作り直さない）
+	let planKind = "" // "full" | "lobby"
+	let doneChunks = {}
+	let touched = {}
+	let chunksDirty = false
+	let chunksSavedAt = 0
+	let clearOld = false
 
 	// ---------------- 幾何 ----------------
 	function gt() {
@@ -222,6 +229,8 @@ const Field = (function () {
 	}
 	function pushOp(op) {
 		const k = key(Math.floor(op.a[0] / CH), Math.floor(op.a[1] / CH), Math.floor(op.a[2] / CH))
+		if (doneChunks[k]) return // 前回までに生成済み
+		touched[k] = true
 		if (!chunkQ[k]) chunkQ[k] = []
 		chunkQ[k].push(op)
 		opsTotal++
@@ -402,6 +411,32 @@ const Field = (function () {
 		// ※ ダグアウト・ブルペンも lobbySteps に含む（既存ワールドでも自動で追加される）
 
 		// 7) スコアボード枠（センター後方）
+		// 0) 旧サイズ（両翼100m・中堅122m）の球場が建っていたら、新しいフェンスより外側を片付ける
+		if (clearOld) {
+			for (let x0 = -100; x0 <= 100; x0 += 10) {
+				steps.push(
+					(function (xs) {
+						return function () {
+							for (let dx = xs; dx < xs + 10 && dx <= 100; dx++) {
+								let z1 = null
+								for (let dz = 0; dz <= 140; dz++) {
+									const r = Math.sqrt(dx * dx + dz * dz)
+									const th = U.rad2deg(Math.atan2(dx, dz))
+									const old = Math.abs(th) <= 46.5 && r <= 136 && r > fenceDist(th) + 2.5
+									if (old && z1 === null) z1 = dz
+									if ((!old || dz === 140) && z1 !== null) {
+										const z2 = old ? dz : dz - 1
+										rect(o[0] + dx, o[1] + 1, o[2] + z1, o[0] + dx, o[1] + 34, o[2] + z2, "Air")
+										rect(o[0] + dx, o[1], o[2] + z1, o[0] + dx, o[1], o[2] + z2, B.GRASS)
+										z1 = null
+									}
+								}
+							}
+						}
+					})(x0),
+				)
+			}
+		}
 		steps.push(function () {
 			buildScoreboard()
 		})
@@ -944,22 +979,55 @@ const Field = (function () {
 		opsDone = 0
 		lampCache = ""
 		const lobbyBuilt = U.call("getLobbyDbValue", [F.DB_KEY_LOBBY], null)
+		touched = {}
+		chunksDirty = false
+		chunksSavedAt = 0
 		if (!forceRebuild && built === originStr(origin) && lobbyBuilt === originStr(origin)) {
 			state = "built"
 			plan = []
 			planIdx = 0
+			planKind = ""
 		} else if (!forceRebuild && built === originStr(origin)) {
 			// 球場はそのまま、ロビーだけ新しいレイアウトで自動生成
 			state = "building"
+			loadDone("lobby", forceRebuild)
 			plan = lobbySteps()
 			planIdx = 0
 			U.call("broadcastMessage", ["⚾ ロビーを自動生成しています…（赤/青チームエリア・ミニゲームのパッド）", { color: "#ffd84a" }])
 		} else {
 			state = "building"
+			const resumed = loadDone("full", forceRebuild)
+			clearOld = false
+			for (let i = 0; i < F.DB_KEY_BUILT_OLD.length; i++) if (U.call("getLobbyDbValue", [F.DB_KEY_BUILT_OLD[i]], null) === originStr(origin)) clearOld = true
 			plan = buildPlan()
 			planIdx = 0
-			U.call("broadcastMessage", ["⚾ 球場を生成しています… (ホームベース: " + originStr(origin) + ")", { color: "#ffd84a" }])
+			U.call("broadcastMessage", [resumed ? "⚾ 球場の生成を続きから再開します（生成済みの部分はそのまま）" : "⚾ 球場を生成しています… (ホームベース: " + originStr(origin) + ")", { color: "#ffd84a" }])
 		}
+	}
+	// 生成済みチャンクの読み込み（同じ位置・同じ種類のプランのときだけ）
+	function loadDone(kind, force) {
+		planKind = kind
+		doneChunks = {}
+		if (force) {
+			U.call("setLobbyDbValue", [F.DB_KEY_CHUNKS, ""])
+			return false
+		}
+		const raw = U.call("getLobbyDbValue", [F.DB_KEY_CHUNKS], null)
+		if (typeof raw !== "string" || raw.length === 0) return false
+		try {
+			const d = JSON.parse(raw)
+			if (d.o !== originStr(origin) || d.p !== kind || !Array.isArray(d.k)) return false
+			for (let i = 0; i < d.k.length; i++) doneChunks[d.k[i]] = true
+			return d.k.length > 0
+		} catch (e) {
+			return false
+		}
+	}
+	function saveDone(t) {
+		if (!chunksDirty || t - chunksSavedAt < 3000) return
+		chunksDirty = false
+		chunksSavedAt = t
+		U.call("setLobbyDbValue", [F.DB_KEY_CHUNKS, JSON.stringify({ o: originStr(origin), p: planKind, k: Object.keys(doneChunks) })])
 	}
 	function init() {
 		const o = loadOrigin()
@@ -967,7 +1035,20 @@ const Field = (function () {
 	}
 	// ORIGIN 未設定時：最初のプレイヤーの足元を使う
 	function onPlayerJoin(playerId) {
-		if (origin || originWaitStarted) return
+		if (origin) {
+			if (state === "built") U.call("setPlayerDbValue", [playerId, F.PLAYER_KEY_ORIGIN, originStr(origin)])
+			return
+		}
+		if (originWaitStarted) return
+		// ロビーDBが空でも、このプレイヤーが前に球場の場所を覚えていればそこを使う（毎回別の場所に作らない）
+		const hint = U.call("getPlayerDbValue", [playerId, F.PLAYER_KEY_ORIGIN], null)
+		if (typeof hint === "string") {
+			const hp = hint.split(",").map(Number)
+			if (hp.length === 3 && hp.every(isFinite)) {
+				setOrigin(hp, false)
+				return
+			}
+		}
 		originWaitStarted = true
 		U.after(F.AUTO_ORIGIN_DELAY_MS, function () {
 			originWaitStarted = false
@@ -1013,8 +1094,24 @@ const Field = (function () {
 				remaining = true
 				break
 			}
+			// プランを積み終えたら、キューが空になったチャンクを「生成済み」として記録
+			if (planIdx >= plan.length) {
+				for (const tk in touched) {
+					if (chunkQ[tk]) continue
+					doneChunks[tk] = true
+					delete touched[tk]
+					chunksDirty = true
+				}
+				saveDone(t)
+			}
 			if (!remaining && planIdx >= plan.length) {
 				state = "built"
+				// 完成したら途中経過の記録は不要（次回は生成済みフラグで判断）
+				chunksDirty = false
+				doneChunks = {}
+				U.call("setLobbyDbValue", [F.DB_KEY_CHUNKS, ""])
+				const ids = U.call("getPlayerIds", [], []) || []
+				for (let i = 0; i < ids.length; i++) U.call("setPlayerDbValue", [ids[i], F.PLAYER_KEY_ORIGIN, originStr(origin)])
 				U.call("setLobbyDbValue", [F.DB_KEY_BUILT, originStr(origin)])
 				U.call("setLobbyDbValue", [F.DB_KEY_LOBBY, originStr(origin)])
 				U.call("broadcastMessage", ["⚾ 球場とロビーが完成しました！ ロビーの赤/青の羊毛エリアに入ると試合に参加 / パッドでミニゲーム・フリー打撃", { color: "#7cff6b" }])
@@ -1041,6 +1138,9 @@ const Field = (function () {
 		tick: tick,
 		onPlayerJoin: onPlayerJoin,
 		setOrigin: setOrigin,
+		_doneCount: function () {
+			return Object.keys(doneChunks).length
+		},
 		rebuildLobby: function () {
 			if (!origin) return false
 			U.call("setLobbyDbValue", [F.DB_KEY_LOBBY, ""])

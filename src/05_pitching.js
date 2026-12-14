@@ -276,7 +276,7 @@ const Pitching = (function () {
 		startWindup(def, target, pid, hand(pid), CFG.PITCH.HUMAN_WINDUP_MS)
 	}
 	function enforcePitcherSpot() {
-		if (human === null) return
+		if (human === null || Play.active()) return // プレー中は投手も守備で動く
 		const p = U.call("getPosition", [human], null)
 		const s = Field.pitcherStand()
 		if (p && U.dist(p, s) > 1.2) U.call("setPosition", [human, s[0], s[1], s[2]])

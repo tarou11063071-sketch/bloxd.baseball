@@ -172,7 +172,9 @@ const Balls = (function () {
 		const extra = typeof Batting !== "undefined" ? Batting.knownMeshIds() : []
 		const extra2 = typeof Pitching !== "undefined" ? Pitching.knownMeshIds() : []
 		const extra3 = typeof Minigames !== "undefined" ? Minigames.knownMeshIds() : []
-		const all = players.concat(known, extra, extra2, extra3, aliveIds())
+		const extra4 = typeof Play !== "undefined" ? Play.knownMeshIds() : []
+		const extra5 = typeof Match !== "undefined" ? Match.knownMeshIds() : []
+		const all = players.concat(known, extra, extra2, extra3, extra4, extra5, aliveIds())
 		for (let i = 0; i < all.length; i++) keep[all[i]] = true
 		let n = 0
 		for (let i = 0; i < found.length; i++) {
@@ -204,7 +206,8 @@ const Balls = (function () {
 			const rec = reg[ids[i]]
 			if (!rec) continue
 			// 寿命チェック（フェーズ5秒・絶対9秒）
-			if (t - rec.phaseAt > CFG.BALL.PHASE_MAX_MS || t - rec.bornAt > CFG.BALL.HARD_MAX_MS) {
+			const isPlay = rec.phase === "play" // 打球後のプレー中（野手・走者が動いている間）は長め
+			if (t - rec.phaseAt > (isPlay ? CFG.PLAY.MAX_MS + 3000 : CFG.BALL.PHASE_MAX_MS) || t - rec.bornAt > (isPlay ? CFG.PLAY.MAX_MS + 8000 : CFG.BALL.HARD_MAX_MS)) {
 				destroy(rec, "timeout")
 				continue
 			}

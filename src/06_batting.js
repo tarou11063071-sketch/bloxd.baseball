@@ -290,6 +290,7 @@ const Batting = (function () {
 		Balls.move(rec, a)
 		rec.update = battedUpdate
 		rec.onDestroy.push(function () {
+			if (active && active.rec === rec && active.play && !active.play.ended) Play.onBallLost(active)
 			if (active && active.rec === rec) {
 				const pidCam = camFor
 				active = null
@@ -304,13 +305,17 @@ const Batting = (function () {
 		if (q > 0.45) U.call("broadcastSound", [HR[0], HR[1] * q, HR[2], pos])
 		if (pid && h.core) U.call("shakePlayerCamera", [pid, 0.25, 180])
 		if (pid) U.flash(pid, "middleTextLower", (h.core ? L(pid, "芯でとらえた！ ", "Sweet spot! ") : "") + L(pid, "打球速度 ", "Exit velo ") + Math.round(v * 3.6) + "km/h  " + h.timingText + (h.power ? L(pid, "（強振）", " (power)") : ""), 1400)
-		if (pid && C.HIT_CAMERA && v >= C.HIT_CAMERA_MIN_SPEED && la > 5 && !tip) startCamera(pid, rec.id)
 		if (tip) finish({ kind: "foul", label: L(pid, "ファウルチップ", "Foul tip") })
+		// 野手・走者が自律的に動くプレー（ホームラン・ふつうのファウルは従来どおり）
+		const live2 = !tip && Play.start(active)
+		if (pid && C.HIT_CAMERA && (live2 || (v >= C.HIT_CAMERA_MIN_SPEED && la > 5 && !tip))) startCamera(pid, rec.id)
 	}
 
+	// 中継カメラ：打球と本塁がいつも画面に入る（"frame"）。古い固定カメラは HIT_CAMERA_MODE="fixed"
 	function startCamera(pid, ballId) {
 		const hm = Field.home()
-		U.call("setClientOption", [pid, "gameCamera", { mode: "fixed", position: [hm[0], hm[1] + 7, hm[2] - 8], lookAt: ballId, blendInMs: 200 }])
+		if (C.HIT_CAMERA_MODE === "frame") U.call("setClientOption", [pid, "gameCamera", { mode: "frame", targets: [ballId, hm], viewHeading: 0, viewElevation: 32, padding: 10, closestDistance: 18, furthestDistance: 150, blendInMs: 250 }])
+		else U.call("setClientOption", [pid, "gameCamera", { mode: "fixed", position: [hm[0], hm[1] + 7, hm[2] - 8], lookAt: ballId, blendInMs: 200 }])
 		camFor = pid
 	}
 	function resetCamera(pid) {
@@ -323,6 +328,7 @@ const Batting = (function () {
 	function battedUpdate(rec, t, dt) {
 		const s = active
 		if (!s || s.rec !== rec) return
+		if (s.play) return Play.ballTick(s, rec, t, dt)
 		const sec = Math.min(dt, 100) / 1000
 		stepPhysics(s.vel, sec)
 		const p = U.add(rec.pos, U.mul(s.vel, sec))
@@ -526,6 +532,7 @@ const Batting = (function () {
 		swing: swing,
 		npcSwing: npcSwing,
 		nudge: nudge,
+		stepPhysics: stepPhysics,
 		cursorPos: function () {
 			return cursor
 		},

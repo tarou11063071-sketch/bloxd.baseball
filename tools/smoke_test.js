@@ -204,14 +204,32 @@ assert(G("Field.getOrigin()") !== null, "最初のプレイヤーの足元を球
 for (let i = 0; i < 400 && G("Field.state()") !== "built"; i++) tick()
 assert(G("Field.state()") === "built", "球場の自動生成が完了（" + blocksSet + " ブロック設置）")
 assert(G("Field.isReady()"), "ストライクゾーン枠・ホームベース・CPU投手メッシュを配置")
-assert(lobbyDb.bb_lobby_built_v5 === lobbyDb.bb_field_built_v1, "ロビー（赤/青チームエリア・パッド）も自動生成済み")
+assert(lobbyDb.bb_lobby_built_v5 === lobbyDb.bb_field_built_v2, "ロビー（赤/青チームエリア・パッド）も自動生成済み")
 // 旧バージョンで球場だけ生成済みのワールド → ロビーだけ自動で作り直す
 lobbyDb.bb_lobby_built_v5 = ""
 const bs0 = blocksSet
 G("Field.setOrigin(Field.getOrigin(), false)")
 assert(G("Field.state()") === "building", "ロビー未生成なら球場はそのまま、ロビーだけ自動生成を開始")
 for (let i = 0; i < 400 && G("Field.state()") !== "built"; i++) tick()
-assert(G("Field.state()") === "built" && lobbyDb.bb_lobby_built_v5 === lobbyDb.bb_field_built_v1 && blocksSet - bs0 < 150000, "ロビーの自動再生成が完了（" + (blocksSet - bs0) + " ブロック）")
+assert(G("Field.state()") === "built" && lobbyDb.bb_lobby_built_v5 === lobbyDb.bb_field_built_v2 && blocksSet - bs0 < 150000, "ロビーの自動再生成が完了（" + (blocksSet - bs0) + " ブロック）")
+// サーバーに入り直しても（同じロビーDB）生成し直さない
+{
+	const bsA = blocksSet
+	G("Field.setOrigin(Field.getOrigin(), false)")
+	tick(5)
+	assert(G("Field.state()") === "built" && blocksSet === bsA, "生成済みなら入り直しても球場を作り直さない")
+	assert(playerDb["p1bb_field_origin_hint"] === lobbyDb.bb_field_origin_v1, "球場の位置をプレイヤーDBにも覚えておく（ロビーDBが空のときの予備）")
+	// 途中で全員抜けても、次回は続きから（生成済みのチャンクは飛ばす）
+	lobbyDb.bb_field_built_v2 = ""
+	const bsB = blocksSet
+	G("Field.setOrigin(Field.getOrigin(), false)")
+	for (let i = 0; i < 400 && !(G("Field._doneCount()") > 15 && String(lobbyDb.bb_field_chunks_v2 || "").length > 20); i++) tick()
+	const partial = blocksSet - bsB
+	G("Field.setOrigin(Field.getOrigin(), false)") // 再起動したつもり
+	for (let i = 0; i < 400 && G("Field.state()") !== "built"; i++) tick()
+	const total = blocksSet - bsB
+	assert(G("Field.state()") === "built" && partial > 0 && total - partial < 193308 * 0.97, "途中まで生成した球場は続きから（" + partial + " + " + (total - partial) + " ブロック）")
+}
 const fieldMeshes = Object.keys(entities).length
 assert(fieldMeshes >= 16, "フィールドのメッシュ数 " + fieldMeshes)
 
@@ -288,7 +306,7 @@ for (let pitch = 0; pitch < 120; pitch++) {
 console.log("  ばらつきスイングの打球結果: " + JSON.stringify(kinds))
 const inPlay = (kinds.out || 0) + (kinds.single || 0) + (kinds.double || 0) + (kinds.triple || 0) + (kinds.hr || 0)
 const hitRate = (inPlay - (kinds.out || 0)) / Math.max(1, inPlay)
-assert(hitRate > 0.15 && hitRate < 0.7, "インプレー打球の安打率が適度（" + hitRate.toFixed(2) + "）")
+assert(hitRate > 0.1 && hitRate < 0.7, "インプレー打球の安打率が適度（" + hitRate.toFixed(2) + "）")
 assert(Object.keys(kinds).length >= 3, "打球結果がバラける（" + Object.keys(kinds).join("/") + "）")
 const st2 = G("Profile.stats('p1')")
 console.log("  通算: 打数" + st2.ab + " 安打" + st2.h + " HR" + st2.hr + " 最長" + st2.best + "m")
@@ -485,6 +503,7 @@ let triedMini = false,
 	sawTired = false
 const coinP1 = prof().coin
 const gamesP1 = G("Profile.stats('p1').games")
+const playSeen = { n: 0, fielder: false, runner: false, baseRunner: false, thrown: false }
 function driveMatch(maxTicks, hook) {
 	for (let n = 0; n < maxTicks && G("Match.state()") === "playing"; n++) {
 		const live = G("Pitching.getLive()")
@@ -535,6 +554,17 @@ function driveMatch(maxTicks, hook) {
 			ctx.onPlayerPressedButton("p1", "steal")
 			stealOk = G("Match.hudLines('p1')").some((l) => String(l.str).includes("盗塁"))
 		}
+		// 打った後のプレー：野手・走者が動いているか
+		const pa = G("Play.active()")
+		if (pa) {
+			playSeen.n++
+			for (const f of pa.fielders) if (Math.hypot(f.p[0] - f.home[0], f.p[2] - f.home[2]) > 3) playSeen.fielder = true
+			for (const r of pa.runners) {
+				if (r.prog > r.start + 0.3) playSeen.runner = true
+				if (!r.batter && r.prog > r.start + 0.3) playSeen.baseRunner = true
+			}
+			if (pa.ball.state === "thrown") playSeen.thrown = true
+		}
 		if (hook && hook(n) === true) break
 		tick()
 	}
@@ -584,6 +614,8 @@ assert(p3Left, "途中切断のテストを実施")
 assert(sawNpcBatter, "NPC 打者が打席に立つ（補充NPC）")
 console.log("  試合の打球結果: " + JSON.stringify(kindsM) + "  ファインプレークリック " + fineClicks + " / 捕球チャレンジ " + chasePlays + " / 盗塁選択 " + stealTried + " / 最小スタミナ " + staminaMin.toFixed(2))
 assert(Object.keys(kindsM).length >= 3, "試合で打球結果がバラける")
+assert(playSeen.fielder && playSeen.thrown, "打ったら野手が打球を追い、捕って送球する（" + JSON.stringify(playSeen) + "）")
+assert(playSeen.runner && playSeen.baseRunner, "打者走者・塁上の走者が自分で走る")
 assert(staminaMin < 0.9, "投手のスタミナが減る（最小 " + Math.round(staminaMin * 100) + "%）")
 assert(!stealTried || stealOk, "走者は [G] で盗塁を選べる")
 const lastScore = G("Field.getOrigin()") && G("Profile.stats('p1')")

@@ -35,6 +35,7 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 | `src/10_main.js` | コールバック登録・コマンド（`/menu` `/team` `/steal` `/mini` `/lang` `/bat` `/pitch` `/lab` `/clearballs` …）、ロビーのエリア/パッド判定 |
 | `src/11_minigames.js` | `Minigames`: 7種の練習ミニゲーム（専用エリア自動生成・スコア/コンボ/調子・ハイスコア） |
 | `src/13_bats.js` | `Bats`: 打者がバットを持って振る（プレイヤーは Wood Club をスロット0に一時付与＋animateEntity、NPC は Box バットを弧状に回す） |
+| `src/14_play.js` | `Play`: 打った後のプレー。打球軌道を先に計算し、野手9人（追う/ベースカバー/バックアップ）と走者（打者走者・塁上）が一人一人自律的に動く。送球・フォース/タッチ・タッチアップ・ゲッツー・野選・ランニングHR。中継カメラ（frame） |
 | `src/12_match.js` | `Match`: 本格試合。カウントダウン自動開始・9人制(NPC補充/途中参加/切断時NPC引継ぎ)・打順(最低4人)・5回制/コールド/タイブレーク/引き分け・投手スタミナと自動交代・NPC打者・盗塁・守備モードA/B・報酬 |
 
 モジュール間は「呼び出し時に参照」するだけなので順序依存はない（トップレベル初期化で他モジュールの関数を呼ばないこと）。
@@ -63,12 +64,16 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 
 ## 座標系・ゲーム設計
 
-- **実寸スケール（1ブロック=1m）**: 投手板 18.44m・塁間 27.43m・両翼 100m・中堅 122m・ゾーン幅 0.52m。打球は重力 9.8 + 空気抵抗（`CFG.BAT.DRAG`）。
+- **実寸スケール（1ブロック=1m）**: 投手板 18.44m・塁間 27.43m・両翼 84m・中堅 104m（少し狭め）・ゾーン幅 0.52m。打球は重力 9.8 + 空気抵抗（`CFG.BAT.DRAG`）。
 - 打者はバッターボックス内に立ち、`gameCamera`(fixed＋playerLook) で打者の斜め後ろ上から見る。カーソルは `getPlayerFacingInfo` の camPos/dir から計算（実機で視点が動かない場合は `CFG.BAT.CAMERA = "firstPerson"`）。
 - エリア配置（ホーム基準）: ロビー z=-42（赤/青チームエリア 7x7 羊毛＋看板、パッド10個）、観戦席は両ファウルライン外、練習エリアは z≈-70〜-125（投球レーン x=-95/-80/-65、ノック x≈-30、盗塁 x≈10〜38）。ホームラン競争・実践打撃はメインスタジアムを占有。
 - 試合の流れ: `Match.tick` が `nextBatter()`（人間=Batting.enter / NPC=メッシュ＋`planNpcSwing`）→ 投球は `Pitching`（`Game.atBat()` で許可）→
   結果は `Game.onPitchResult/onBattedResult` → `live.match`/`s.match` なら `Match` へ。打席番号 `paId` が一致しない結果は無視。
-  人間の守備は `Batting.judgeLanding` が `Match.fielderMod` で野手補正、着地時 `Match.filterLanding` が保留(null)→ `Batting.finishFor` で確定。
+  打球は `Play.start(s)` が引き受ける（ホームラン・ふつうのファウル・スタジアム練習は従来どおり `Batting.judgeLanding`）。
+  Play は `Match.playSetup` から守備9人・走者を受け取り、終わったら `res.play`（アウト数・得点・塁）を `Match.applyPlay` が反映。
+  人間の野手: モードA=自動で走って捕って送球（本人を setPosition で動かす）、モードB=本人が走って捕球→クリック or 自動で送球。調整値は `CFG.PLAY`。
+- 球場の生成: 生成済みフラグ（ロビーDB `DB_KEY_BUILT`）があれば作らない。途中で全員抜けても、終わったチャンクは `DB_KEY_CHUNKS` に記録して次回は続きから。
+  ロビーDBが空でもプレイヤーDB（`PLAYER_KEY_ORIGIN`）に覚えた位置を使う。旧サイズ(v1)の球場は外側の古いフェンス等を片付けてから作る。
 - 能力は 0〜100（初期50・上限100、投手: 球速/コントロール/スタミナ/変化球、野手: 弾道/ミート/パワー/走力/肩力/守備力）。
   内部では lv=(値-30)/10 に換算して `Profile.eff(key, lv)`（50→lv2 が基準値1.0）。実効値は `Profile.abilEff`（道具の値加算＋特殊能力込み）。
   ランク S90 A80 B70 C60 D50 E40 F30 G0（`Profile.rankOf/rankColor`）。NPC は難易度1〜4 → lv 1/3/5/7。1AP=5pt。

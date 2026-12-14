@@ -16,7 +16,10 @@ const CFG = {
 		ORIGIN: null,
 		AUTO_ORIGIN_DELAY_MS: 3000,
 		DB_KEY_ORIGIN: "bb_field_origin_v1", // 生成位置をロビーDBに保存
-		DB_KEY_BUILT: "bb_field_built_v1", // 生成済みフラグ（同じ位置なら再生成しない）
+		DB_KEY_BUILT: "bb_field_built_v2", // 生成済みフラグ（同じ位置なら再生成しない）。v2 = 狭くした球場
+		DB_KEY_BUILT_OLD: ["bb_field_built_v1"], // 旧サイズの球場が建っていたら外側の古いフェンス等を片付ける
+		DB_KEY_CHUNKS: "bb_field_chunks_v2", // 生成し終わったチャンク（途中で抜けても次回は続きから）
+		PLAYER_KEY_ORIGIN: "bb_field_origin_hint", // ロビーDBが空のときの予備（プレイヤーDBに球場位置を覚えておく）
 		DB_KEY_LOBBY: "bb_lobby_built_v5", // ロビーの生成済みフラグ（レイアウト変更時は v を上げると自動で作り直す）
 
 		MOUND_DIST: 18.44, // ホーム→投手板（公認野球規則 18.44m）
@@ -26,8 +29,8 @@ const CFG = {
 		INFIELD_R: 29, // 投手板からの内野土の半径（95ft）
 		HOME_CIRCLE_R: 4,
 		BASE_PATH_W: 2.0,
-		FENCE_LINE: 100, // 両翼 100m
-		FENCE_CENTER: 122, // 中堅 122m
+		FENCE_LINE: 84, // 両翼 84m（少し狭めの球場）
+		FENCE_CENTER: 104, // 中堅 104m
 		FENCE_H: 4, // フェンス高さ（この上を越えたらホームラン）
 		WARNING_TRACK: 4.5,
 		POLE_H: 20,
@@ -169,10 +172,11 @@ const CFG = {
 		EXIT_RANGE: 21,
 		CORE_BONUS: 1.07,
 		GRAVITY: 9.8, // 打球の重力（実物）
-		DRAG: 0.0042, // 空気抵抗係数 k（加速度 = -k|v|v、揚力込みの実効値）
+		DRAG: 0.0054, // 空気抵抗係数 k（加速度 = -k|v|v、揚力込みの実効値）
 		BOUNCE: 0.35, // 地面での跳ね返り
 		ROLL_FRICTION: 0.72,
 		HIT_CAMERA: true, // 打球を追う中継カメラ
+		HIT_CAMERA_MODE: "frame", // "frame" = 打球と本塁がいつも画面に入る / "fixed" = 本塁後方から打球を見る
 		HIT_CAMERA_MIN_SPEED: 26,
 	},
 
@@ -187,16 +191,50 @@ const CFG = {
 		{ pos: "2B", name: "二塁手", en: "2B", angle: -15, dist: 44, infield: true },
 		{ pos: "SS", name: "遊撃手", en: "SS", angle: 15, dist: 44, infield: true },
 		{ pos: "3B", name: "三塁手", en: "3B", angle: 38, dist: 30, infield: true },
-		{ pos: "LF", name: "左翼手", en: "LF", angle: 29, dist: 88, infield: false },
-		{ pos: "CF", name: "中堅手", en: "CF", angle: 0, dist: 100, infield: false },
-		{ pos: "RF", name: "右翼手", en: "RF", angle: -29, dist: 88, infield: false },
+		{ pos: "LF", name: "左翼手", en: "LF", angle: 29, dist: 72, infield: false },
+		{ pos: "CF", name: "中堅手", en: "CF", angle: 0, dist: 84, infield: false },
+		{ pos: "RF", name: "右翼手", en: "RF", angle: -29, dist: 72, infield: false },
 	],
 	FIELDER_SPEED: 7.0, // 野手の走る速さ（m/秒）
 	FIELDER_REACT: 0.5, // 反応時間（秒）
 	FIELDER_REACH: 2.0,
 	GROUNDER_REACH: [1.0, 85], // ゴロ: 守備範囲 = a + b / 打球初速
 	// 判定距離（m）: これ未満の落下はポテンヒット / 以上で長打
-	HIT_DIST: { BLOOP: 60, DOUBLE: 88, TRIPLE: 108, GAP: 12 },
+	HIT_DIST: { BLOOP: 50, DOUBLE: 74, TRIPLE: 90, GAP: 12 },
+
+	// ---------------- 打った後のプレー（野手・走者が自律的に動く。src/14_play.js） ----------------
+	PLAY: {
+		ENABLED: true,
+		SIM_DT: 0.05, // 打球軌道の計算刻み(秒)
+		SIM_S: 12, // 何秒先まで計算するか
+		ROLL_DECEL: 5.5, // 転がる打球の減速(m/秒²)
+		ACCEL_S: 0.7, // 野手がトップスピードになるまで(秒)
+		LONG_THROW_PENALTY: 0.025, // 40mを超える送球は1mごとにこれだけ余裕が要る（外野からの一塁送球は普通は間に合わない）
+		REACT_S: 0.35, // 野手の反応時間
+		REACH: 1.7, // 捕球できる水平距離(m)
+		CATCH_H: 2.7, // 捕球できる高さ(地面から m)
+		THROW_SPEED: 30, // 送球の速さ(m/秒)・肩力で上下
+		RELEASE_S: 0.35, // 捕ってから投げるまで
+		PICKUP_S: 0.25, // ゴロを捕る動作
+		STEP_ON_R: 6, // この距離以内の塁は自分で踏みに行く
+		SAFE_MARGIN: 0.1, // 送球がこれだけ早く着かないとアウトにしない（際どいのはセーフ寄り）
+		MAX_THROWS: 4,
+		RUN_START_S: 0.35, // 打者走者のスタート遅れ
+		TURN_S: 0.3, // 塁を回るロス
+		BASE_TIME_K: 1.0,
+		AGGR: 0.85, // 走塁の積極性（小さいほど慎重）
+		MAX_MS: 22000, // プレーの最大時間
+		END_DELAY_MS: 700, // プレー終了→ボール消去
+		HUMAN_AUTO_THROW_MS: 1200, // 人間（守備モードB）が捕ってから自動送球まで
+		HUMAN_GIVEUP_S: 2.5, // 人間が追いつけないときに自動で動かすまでの猶予
+		GLOW: true, // 打球に光る目印
+		GLOW_SIZE: 0.32,
+		MIN_FIELD_S: 0.25, // 打った直後この時間は誰も捕れない
+		// 守備位置ごとの補正（react: 反応の遅れ+秒, reach: 捕球範囲の倍率）
+		ROLE: { P: { react: 0.3, reach: 0.7 }, C: { react: 0.2, reach: 0.8 }, LF: { react: 0.6, reach: 0.85, pickup: 0.5 }, CF: { react: 0.55, reach: 0.85, pickup: 0.5 }, RF: { react: 0.6, reach: 0.85, pickup: 0.5 }, "2B": { react: 0.15 }, SS: { react: 0.15 } },
+		MARKER: true, // 落下点マーカー
+		TRAIL_N: 6,
+	},
 
 	// ---------------- サウンド（Bloxd に実在する名前のみ） ----------------
 	SOUNDS: {

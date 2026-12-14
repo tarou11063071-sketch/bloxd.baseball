@@ -458,6 +458,9 @@ const Game = (function () {
 	}
 
 	return {
+		isPractice: function (pid) {
+			return !!(practice && (pid === undefined || practice.pid === pid))
+		},
 		batter: batter,
 		atBat: atBat,
 		paId: paId,
