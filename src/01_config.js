@@ -10,6 +10,7 @@ const CFG = {
 	DEBUG: false,
 
 	// ---------------- 球場 ----------------
+	UI_MAX_SEGMENTS: 14, // HUD の色区切りの最大数
 	FIELD: {
 		// 捕手から見て左(三塁/レフト)が +X なら 1、-X なら -1。Bloxd は +Z を向くと +X が右なので -1
 		LEFT_X: -1,
@@ -124,6 +125,8 @@ const CFG = {
 		MAX_ALIVE: 6, // 同時に存在できるボール数（超えたら古い順に消す）
 		TRAIL: true,
 		TRAIL_COUNT: 5,
+		PITCH_TRAIL_COUNT: 9, // 投球の軌跡（変化球の曲がりが見えるように）
+		PITCH_TRAIL_LIFE: 0.9, // 秒
 		STARTUP_SWEEP: true, // 起動時に球場内の取り残しエンティティ(プレイヤー以外)を掃除
 	},
 
@@ -305,6 +308,7 @@ const CFG = {
 	MATCH: {
 		COUNTDOWN_MS: 15000, // チームエリアに入ってから試合開始まで
 		INNINGS: 5, // 5回固定
+		SIGN_FOLLOW: 0.75, // CPU投手が捕手のサインに従う確率（残りは首を振る）
 		COLD_FROM: 3, // 3回終了以降
 		COLD_DIFF: 10, // 10点差でコールド
 		LAST_INNING: 7, // 延長タイブレークは最大7回まで（以降は引き分け）

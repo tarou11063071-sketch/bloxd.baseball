@@ -267,6 +267,7 @@ function BB_padLabel(pid, id) {
 
 tick = function (ms) {
 	BB_init()
+	U.checkLastCall()
 	const t = U.now()
 	try {
 		U.runTimers(t)
@@ -350,6 +351,8 @@ onPlayerPressedButton = function (playerId, buttonId) {
 	try {
 		const r = UI.role(playerId)
 		if (buttonId === "swing") Batting.swing(playerId, false)
+		else if (buttonId === "signPitch") Match.signButton(playerId, "pitch")
+		else if (buttonId === "signLoc") Match.signButton(playerId, "loc")
 		else if (buttonId === "steal") Match.setSteal(playerId, true)
 		else if (buttonId === "nosteal") Match.setSteal(playerId, false)
 		else if (buttonId === "options") UI.openMenu(playerId)

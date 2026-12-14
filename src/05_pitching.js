@@ -161,7 +161,7 @@ const Pitching = (function () {
 			}
 		}
 		Balls.move(rec, Pitches.pointAt(traj, p))
-		if (!live.caught) Balls.trail(rec)
+		if (!live.caught) Balls.trail(rec, null, CFG.BALL.PITCH_TRAIL_COUNT, CFG.BALL.PITCH_TRAIL_LIFE) // 変化の軌道が見えるよう長めに残す
 		if (!live.resolved && t >= live.arriveAt + lateGrace(live.batterId)) resolveNoContact()
 	}
 
@@ -289,10 +289,12 @@ const Pitching = (function () {
 		if (queued && (queued.pid !== human || t > queued.until)) queued = null
 		if (queued && !windup && isIdle() && t >= nextPitchAt && (!Game.matchActive() || Game.atBat())) humanThrow(queued.pid)
 		enforcePitcherSpot()
+		if (human !== null && Game.matchActive() && Game.atBat() && isIdle()) Match.ensureSign() // 人間投手にも捕手のサインを見せる
 		const b = Game.batter()
 		if (human === null && Game.atBat() && Field.isReady() && isIdle() && t >= nextPitchAt) {
 			const def = cpuChoose(b)
-			startWindup(def, chooseTarget(def, Game.cpuStrikeRate(b)), null, 1, CFG.PITCH.WINDUP_MS)
+			const st = Game.matchActive() ? Match.signTarget(b) : null // 捕手のサインに従うときはそのコースへ
+			startWindup(def, st || chooseTarget(def, Game.cpuStrikeRate(b)), null, 1, CFG.PITCH.WINDUP_MS)
 		}
 	}
 

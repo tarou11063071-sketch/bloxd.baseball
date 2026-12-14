@@ -95,8 +95,8 @@ const Balls = (function () {
 				maxLifeTime: (life || 0.22) * 1.4,
 				minEmitPower: 0,
 				maxEmitPower: 0.05,
-				minSize: 0.07,
-				maxSize: 0.12,
+				minSize: 0.08,
+				maxSize: 0.14,
 				manualEmitCount: count || CFG.BALL.TRAIL_COUNT,
 				gravity: [0, 0, 0],
 				colorGradients: [

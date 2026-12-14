@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-14T08:30:44.159Z
+// Built: 2026-12-14T08:37:51.124Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -100,6 +100,14 @@ const U = (function () {
 		return false
 	}
 	// 削除済みのエンティティを二重に deleteEntity しない
+	// 捕まえられないエラーで止まった api 呼び出しを次の tick で報告する
+	let lastCall = ""
+	function checkLastCall() {
+		if (lastCall) {
+			warn("tick stopped in api." + lastCall, "Argument too large?")
+			lastCall = ""
+		}
+	}
 	const deletedIds = {}
 	let deletedN = 0
 	function call(name, args, fallback) {
@@ -120,15 +128,26 @@ const U = (function () {
 						return fallback
 					}
 			}
+			lastCall = name
 			const fn = api[name]
 			if (typeof fn !== "function") {
 				warn("api." + name, "not available")
 				return fallback
 			}
 			const r = fn.apply(api, args)
-			if (name.indexOf("reate") !== -1 && (typeof r === "string" || typeof r === "number")) created(r)
+			lastCall = ""
+			if (name.indexOf("reate") !== -1 && (typeof r === "string" || typeof r === "number")) {
+				created(r)
+				// 人型メッシュは頭だけでなく体ごと向きを変える（走る向き・打者/投手の向き）
+				if (name === "attemptCreateMeshEntity" && args[0] === "Person") {
+					try {
+						api.setTargetedPlayerSettingForEveryone(r, "lockHeadToBody", true, true)
+					} catch (e) {}
+				}
+			}
 			return r
 		} catch (e) {
+			lastCall = ""
 			warn("api." + name, e)
 			return fallback
 		}
@@ -205,6 +224,7 @@ const U = (function () {
 	}
 
 	return {
+		checkLastCall: checkLastCall,
 		clamp: clamp,
 		lerp: lerp,
 		rand: rand,
@@ -268,6 +288,7 @@ const CFG = {
 	DEBUG: false,
 
 	// ---------------- 球場 ----------------
+	UI_MAX_SEGMENTS: 14, // HUD の色区切りの最大数
 	FIELD: {
 		// 捕手から見て左(三塁/レフト)が +X なら 1、-X なら -1。Bloxd は +Z を向くと +X が右なので -1
 		LEFT_X: -1,
@@ -382,6 +403,8 @@ const CFG = {
 		MAX_ALIVE: 6, // 同時に存在できるボール数（超えたら古い順に消す）
 		TRAIL: true,
 		TRAIL_COUNT: 5,
+		PITCH_TRAIL_COUNT: 9, // 投球の軌跡（変化球の曲がりが見えるように）
+		PITCH_TRAIL_LIFE: 0.9, // 秒
 		STARTUP_SWEEP: true, // 起動時に球場内の取り残しエンティティ(プレイヤー以外)を掃除
 	},
 
@@ -563,6 +586,7 @@ const CFG = {
 	MATCH: {
 		COUNTDOWN_MS: 15000, // チームエリアに入ってから試合開始まで
 		INNINGS: 5, // 5回固定
+		SIGN_FOLLOW: 0.75, // CPU投手が捕手のサインに従う確率（残りは首を振る）
 		COLD_FROM: 3, // 3回終了以降
 		COLD_DIFF: 10, // 10点差でコールド
 		LAST_INNING: 7, // 延長タイブレークは最大7回まで（以降は引き分け）
@@ -1974,8 +1998,8 @@ const Balls = (function () {
 				maxLifeTime: (life || 0.22) * 1.4,
 				minEmitPower: 0,
 				maxEmitPower: 0.05,
-				minSize: 0.07,
-				maxSize: 0.12,
+				minSize: 0.08,
+				maxSize: 0.14,
 				manualEmitCount: count || CFG.BALL.TRAIL_COUNT,
 				gravity: [0, 0, 0],
 				colorGradients: [
@@ -2585,7 +2609,7 @@ const Pitching = (function () {
 			}
 		}
 		Balls.move(rec, Pitches.pointAt(traj, p))
-		if (!live.caught) Balls.trail(rec)
+		if (!live.caught) Balls.trail(rec, null, CFG.BALL.PITCH_TRAIL_COUNT, CFG.BALL.PITCH_TRAIL_LIFE) // 変化の軌道が見えるよう長めに残す
 		if (!live.resolved && t >= live.arriveAt + lateGrace(live.batterId)) resolveNoContact()
 	}
 
@@ -2713,10 +2737,12 @@ const Pitching = (function () {
 		if (queued && (queued.pid !== human || t > queued.until)) queued = null
 		if (queued && !windup && isIdle() && t >= nextPitchAt && (!Game.matchActive() || Game.atBat())) humanThrow(queued.pid)
 		enforcePitcherSpot()
+		if (human !== null && Game.matchActive() && Game.atBat() && isIdle()) Match.ensureSign() // 人間投手にも捕手のサインを見せる
 		const b = Game.batter()
 		if (human === null && Game.atBat() && Field.isReady() && isIdle() && t >= nextPitchAt) {
 			const def = cpuChoose(b)
-			startWindup(def, chooseTarget(def, Game.cpuStrikeRate(b)), null, 1, CFG.PITCH.WINDUP_MS)
+			const st = Game.matchActive() ? Match.signTarget(b) : null // 捕手のサインに従うときはそのコースへ
+			startWindup(def, st || chooseTarget(def, Game.cpuStrikeRate(b)), null, 1, CFG.PITCH.WINDUP_MS)
 		}
 	}
 
@@ -2919,6 +2945,10 @@ const Batting = (function () {
 		lastAim = null
 		U.call("setClientOptions", [pid, { speedMultiplier: 0, jumpAmount: 0, canChange: false, crosshairText: "" }])
 		setupView(pid)
+		// 投手の方を向く
+		const st = standPos(pid),
+			mt = Field.moundTop()
+		U.call("setCameraDirection", [pid, [mt[0] - st[0], 0, mt[2] - st[2]]])
 		createCursor()
 		updateCursor()
 		Bats.givePlayer(pid, 1)
@@ -4590,6 +4620,13 @@ const UI = (function () {
 				{ id: "nosteal", icon: "hand", keycode: K.NO_STEAL, description: L(pid, "盗塁しない（走塁は自動）", "Don't steal (auto running)") },
 				menu,
 			]
+		if (role === "fielder" && Match.catcherHuman() === pid)
+			return [
+				{ id: "signPitch", icon: "hand", keycode: K.NEXT, description: L(pid, "サイン: 球種を変える", "Sign: change pitch") },
+				{ id: "signLoc", icon: "crosshairs", keycode: K.AIM_UP, description: L(pid, "サイン: コースを変える", "Sign: change location") },
+				menu,
+				leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)"),
+			]
 		if (role === "fielder") return [menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")]
 		if (role === "mini")
 			return [
@@ -4636,11 +4673,10 @@ const UI = (function () {
 	}
 	// 能力のランク（パワプロ配色で1つずつ色分け。例: ミート D55）
 	function abilLine(lines, pid, head, keys) {
-		lines.push({ str: head, style: { color: "#dddddd" } })
+		// 1能力=1区切り（区切りが多すぎると "Argument too large" になるため）
 		for (let i = 0; i < keys.length; i++) {
 			const v = Profile.totalVal(pid, keys[i])
-			lines.push({ str: Profile.abilName(keys[i], pid) + " ", style: { color: "#bbbbbb" } })
-			lines.push({ str: Profile.rankOf(v) + v + (i < keys.length - 1 ? " " : "\n"), style: { color: Profile.rankColor(v), fontWeight: "bold" } })
+			lines.push({ str: (i === 0 ? head : "") + Profile.abilName(keys[i], pid) + Profile.rankOf(v) + v + (i < keys.length - 1 ? " " : "\n"), style: { color: Profile.rankColor(v), fontWeight: "bold" } })
 		}
 	}
 	function refreshHud(pid) {
@@ -4676,7 +4712,23 @@ const UI = (function () {
 		} else if (r === "none") {
 			lines.push({ str: L(pid, "ロビーの赤/青エリアで試合参加・パッドでミニゲーム\n[B]オプション/能力/球種 [L]ラボ [J]Lang", "Red/Blue area in the lobby = join a match, pads = minigames\n[B] Options/Abilities/Pitches [L] Lab [J] 言語"), style: { color: "#888888" } })
 		}
-		U.call("setClientOption", [pid, "RightInfoText", lines])
+		U.call("setClientOption", [pid, "RightInfoText", compact(lines)])
+	}
+	// 同じ色の連続区切りをまとめ、全体の区切り数と文字数を抑える
+	function compact(lines) {
+		const out = []
+		for (let i = 0; i < lines.length; i++) {
+			const a = lines[i]
+			const prev = out.length ? out[out.length - 1] : null
+			if (prev && JSON.stringify(prev.style || {}) === JSON.stringify(a.style || {})) prev.str += a.str
+			else out.push({ str: String(a.str), style: a.style })
+		}
+		while (out.length > CFG.UI_MAX_SEGMENTS) {
+			const b = out.pop()
+			out[out.length - 1].str += b.str
+		}
+		for (let i = 0; i < out.length; i++) if (out[i].str.length > 400) out[i].str = out[i].str.slice(0, 400)
+		return out
 	}
 	function refreshAllHud() {
 		const ids = U.call("getPlayerIds", [], []) || []
@@ -5494,6 +5546,7 @@ function BB_padLabel(pid, id) {
 
 tick = function (ms) {
 	BB_init()
+	U.checkLastCall()
 	const t = U.now()
 	try {
 		U.runTimers(t)
@@ -5577,6 +5630,8 @@ onPlayerPressedButton = function (playerId, buttonId) {
 	try {
 		const r = UI.role(playerId)
 		if (buttonId === "swing") Batting.swing(playerId, false)
+		else if (buttonId === "signPitch") Match.signButton(playerId, "pitch")
+		else if (buttonId === "signLoc") Match.signButton(playerId, "loc")
 		else if (buttonId === "steal") Match.setSteal(playerId, true)
 		else if (buttonId === "nosteal") Match.setSteal(playerId, false)
 		else if (buttonId === "options") UI.openMenu(playerId)
@@ -7032,6 +7087,7 @@ const Match = (function () {
 		hideNpcBatter()
 		if (!cur || cur.pid !== null) return
 		batterMesh = mkPerson(Field.batterStand(1), cur.nja)
+		if (batterMesh !== null) U.call("setEntityRotation", [batterMesh, 0, 0, 0]) // 投手(+Z)の方を向く
 		if (batterMesh !== null) Bats.attachNpc("match", batterMesh, Field.batterStand(1), 1)
 	}
 	function hideNpcBatter() {
@@ -7176,9 +7232,93 @@ const Match = (function () {
 		if (pm.pid && Profile.hasSkill(pm.pid, "k") && strikes === 2) brk *= 1.12 // 奪三振
 		return Pitches.adjust(def, abilEffM(pm, "velo") + mo.speed, brk)
 	}
+	// ---------------- 捕手のサイン（投手は必ず従うわけではない） ----------------
+	let sign = null // { key, loc, human, used }
+	let signFollow = false
+	const SIGN_LOCS = ["mid", "in", "out", "high", "low"]
+	function locName(loc, pid) {
+		const ja = { mid: "真ん中", in: "内角", out: "外角", high: "高め", low: "低め" }
+		const en = { mid: "middle", in: "inside", out: "outside", high: "up", low: "down" }
+		return L(pid, ja[loc], en[loc])
+	}
+	function catcherHuman() {
+		if (!active() || !teams) return null
+		const c = memberAt(teams[fk()], "C")
+		return c && c.pid !== null && online(c.pid) ? c.pid : null
+	}
+	// 投手の持ち球（サインで選べる球種）
+	function pitcherKeys() {
+		const pm = memberAt(teams[fk()], "P")
+		if (pm && pm.pid !== null && online(pm.pid)) {
+			const ds = Profile.loadoutDefs(pm.pid) || []
+			const ks = ds.map(function (d) {
+				return d.key
+			})
+			if (ks.length) return ks
+		}
+		return (pm && pm.rep) || ["straight"]
+	}
+	function signText(pid) {
+		if (!sign) return ""
+		const d = Pitches.get(sign.key)
+		return "🤚 " + L(pid, "サイン: ", "Sign: ") + (d ? Pitches.nameOf(d, pid) : sign.key) + " / " + locName(sign.loc, pid)
+	}
+	function showSign() {
+		const pm = memberAt(teams[fk()], "P")
+		if (pm && pm.pid !== null && online(pm.pid)) U.flash(pm.pid, "middleTextUpper", signText(pm.pid), 4000)
+		const c = catcherHuman()
+		if (c) U.flash(c, "middleTextUpper", signText(c) + L(c, "  [→]球種 [↑]コース", "  [→] pitch [↑] spot"), 4000)
+	}
+	// 人間の捕手がボタンでサインを変える
+	function signButton(pid, what) {
+		if (catcherHuman() !== pid) return false
+		const ks = pitcherKeys()
+		if (!sign || !sign.human) sign = { key: ks[0], loc: "mid", human: true }
+		if (what === "pitch") sign.key = ks[(Math.max(0, ks.indexOf(sign.key)) + 1) % ks.length]
+		else sign.loc = SIGN_LOCS[(SIGN_LOCS.indexOf(sign.loc) + 1) % SIGN_LOCS.length]
+		showSign()
+		return true
+	}
+	// CPU 捕手は投げるたびに状況でサインを出す
+	function ensureSign() {
+		if (sign && sign.human && catcherHuman()) return
+		const ks = pitcherKeys()
+		let loc = U.pick(SIGN_LOCS)
+		if (strikes === 2 && Math.random() < 0.5) loc = U.pick(["low", "out"]) // 追い込んだら低め・外の釣り球
+		if (balls === 3) loc = "mid"
+		sign = { key: U.pick(ks), loc: loc, human: false }
+		showSign()
+	}
 	function cpuPitchDef() {
 		const pm = memberAt(teams[fk()], "P")
-		return Pitches.get(U.pick(pm.rep || ["straight"])) || Pitches.get("straight")
+		ensureSign()
+		const rep = pm.rep || ["straight"]
+		signFollow = !!sign && rep.indexOf(sign.key) !== -1 && Math.random() < MC.SIGN_FOLLOW
+		if (signFollow) return Pitches.get(sign.key) || Pitches.get("straight")
+		if (sign && sign.human) {
+			const c = catcherHuman()
+			if (c) U.flash(c, "middleTextLower", L(c, "投手が首を振った…", "The pitcher shook you off..."), 1500)
+		}
+		return Pitches.get(U.pick(rep)) || Pitches.get("straight")
+	}
+	// サインに従うときの狙い（ゾーン基準。コントロールでばらつく）
+	function signTarget(batterId) {
+		if (!signFollow || !sign) return null
+		const z = Field.zone()
+		const side = batterId && Batting.hand(batterId) === "L" ? -1 : 1
+		const inU = Field.LX() * side * 0.7
+		let u = 0,
+			w = 0
+		if (sign.loc === "in") u = inU
+		else if (sign.loc === "out") u = -inU
+		else if (sign.loc === "high") w = 0.7
+		else if (sign.loc === "low") w = -0.75
+		const pm = memberAt(teams[fk()], "P")
+		const sc = U.clamp(0.45 - abilLv(pm, "control") * 0.04, 0.12, 0.6)
+		u += U.rand(-sc, sc)
+		w += U.rand(-sc, sc)
+		signFollow = false
+		return [z.cx + u * z.halfW, z.cy + w * z.halfH, z.z]
 	}
 	function cpuStrikeRate() {
 		const pm = memberAt(teams[fk()], "P")
@@ -7359,6 +7499,8 @@ const Match = (function () {
 	// ---------------- 投球の瞬間 ----------------
 	function onRelease(live) {
 		if (!active() || live.paId !== paSeq || !cur) return
+		if (sign && !sign.human) sign = null // CPU 捕手は次の球でまた出す
+		else if (sign && sign.human) U.after(1800, showSign)
 		const pm = memberAt(teams[fk()], "P")
 		const iron = pm.pid && Profile.hasSkill(pm.pid, "iron") ? 0.8 : 1 // 鉄腕
 		pm.stamina = Math.max(0, pm.stamina - MC.STAMINA_PER_PITCH * iron * (0.75 + (live.traj.kmh - 100) / 160))
@@ -8233,6 +8375,12 @@ const Match = (function () {
 		pitchMods: pitchMods,
 		adjustPitch: adjustPitch,
 		cpuPitchDef: cpuPitchDef,
+		signTarget: signTarget,
+		signButton: signButton,
+		catcherHuman: catcherHuman,
+		ensureSign: function () {
+			if (active() && !sign) ensureSign()
+		},
 		cpuStrikeRate: cpuStrikeRate,
 		onRelease: onRelease,
 		onPitchResult: onPitchResult,

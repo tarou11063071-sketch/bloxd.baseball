@@ -65,6 +65,13 @@ const UI = (function () {
 				{ id: "nosteal", icon: "hand", keycode: K.NO_STEAL, description: L(pid, "盗塁しない（走塁は自動）", "Don't steal (auto running)") },
 				menu,
 			]
+		if (role === "fielder" && Match.catcherHuman() === pid)
+			return [
+				{ id: "signPitch", icon: "hand", keycode: K.NEXT, description: L(pid, "サイン: 球種を変える", "Sign: change pitch") },
+				{ id: "signLoc", icon: "crosshairs", keycode: K.AIM_UP, description: L(pid, "サイン: コースを変える", "Sign: change location") },
+				menu,
+				leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)"),
+			]
 		if (role === "fielder") return [menu, leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)")]
 		if (role === "mini")
 			return [
@@ -111,11 +118,10 @@ const UI = (function () {
 	}
 	// 能力のランク（パワプロ配色で1つずつ色分け。例: ミート D55）
 	function abilLine(lines, pid, head, keys) {
-		lines.push({ str: head, style: { color: "#dddddd" } })
+		// 1能力=1区切り（区切りが多すぎると "Argument too large" になるため）
 		for (let i = 0; i < keys.length; i++) {
 			const v = Profile.totalVal(pid, keys[i])
-			lines.push({ str: Profile.abilName(keys[i], pid) + " ", style: { color: "#bbbbbb" } })
-			lines.push({ str: Profile.rankOf(v) + v + (i < keys.length - 1 ? " " : "\n"), style: { color: Profile.rankColor(v), fontWeight: "bold" } })
+			lines.push({ str: (i === 0 ? head : "") + Profile.abilName(keys[i], pid) + Profile.rankOf(v) + v + (i < keys.length - 1 ? " " : "\n"), style: { color: Profile.rankColor(v), fontWeight: "bold" } })
 		}
 	}
 	function refreshHud(pid) {
@@ -151,7 +157,23 @@ const UI = (function () {
 		} else if (r === "none") {
 			lines.push({ str: L(pid, "ロビーの赤/青エリアで試合参加・パッドでミニゲーム\n[B]オプション/能力/球種 [L]ラボ [J]Lang", "Red/Blue area in the lobby = join a match, pads = minigames\n[B] Options/Abilities/Pitches [L] Lab [J] 言語"), style: { color: "#888888" } })
 		}
-		U.call("setClientOption", [pid, "RightInfoText", lines])
+		U.call("setClientOption", [pid, "RightInfoText", compact(lines)])
+	}
+	// 同じ色の連続区切りをまとめ、全体の区切り数と文字数を抑える
+	function compact(lines) {
+		const out = []
+		for (let i = 0; i < lines.length; i++) {
+			const a = lines[i]
+			const prev = out.length ? out[out.length - 1] : null
+			if (prev && JSON.stringify(prev.style || {}) === JSON.stringify(a.style || {})) prev.str += a.str
+			else out.push({ str: String(a.str), style: a.style })
+		}
+		while (out.length > CFG.UI_MAX_SEGMENTS) {
+			const b = out.pop()
+			out[out.length - 1].str += b.str
+		}
+		for (let i = 0; i < out.length; i++) if (out[i].str.length > 400) out[i].str = out[i].str.slice(0, 400)
+		return out
 	}
 	function refreshAllHud() {
 		const ids = U.call("getPlayerIds", [], []) || []

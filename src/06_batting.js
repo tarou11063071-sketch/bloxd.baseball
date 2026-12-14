@@ -160,6 +160,10 @@ const Batting = (function () {
 		lastAim = null
 		U.call("setClientOptions", [pid, { speedMultiplier: 0, jumpAmount: 0, canChange: false, crosshairText: "" }])
 		setupView(pid)
+		// 投手の方を向く
+		const st = standPos(pid),
+			mt = Field.moundTop()
+		U.call("setCameraDirection", [pid, [mt[0] - st[0], 0, mt[2] - st[2]]])
 		createCursor()
 		updateCursor()
 		Bats.givePlayer(pid, 1)

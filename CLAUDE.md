@@ -93,6 +93,8 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
 - 捕手: `Field` が常設の捕手メッシュ（sitting ポーズ・`CFG.FIELD.CATCHER_*`）を出す。プレー中は隠して Play の立って動く捕手に交代、人間が捕手なら隠す。
 - 打った瞬間: 打席の打者そのものが走る（人間は本人を Play が動かし `enforceStand` はプレー中停止、NPC は打席メッシュを消して走るメッシュ1体）。
   CPU投手はマウンドのメッシュ自身が P として動く。動いているメッシュには走るアニメーション（`animateEntity` ループ）。
+- 捕手のサイン（`Match.signButton/ensureSign/signTarget`）: 人間の捕手は [→]球種 [↑]コース、CPU捕手は毎球自動。CPU投手は `MATCH.SIGN_FOLLOW` の確率で従い、外れると首を振る。人間投手には表示のみ。
+- 人型メッシュは作成時に `lockHeadToBody`（頭だけ回る＝走り方が変、の対策。`U.call` 内で自動）。HUD は `UI_MAX_SEGMENTS` 以内に色区切りをまとめる。
 - `U.call` は NaN/Infinity・巨大値・長すぎる文字列の引数を送らない（"Argument too large" 対策）、同じ id の二重 `deleteEntity` もしない。
 - 原点は `CFG.FIELD.ORIGIN`、なければロビーDB、なければ「最初に入ったプレイヤーの足元（参加3秒後）」。`/buildfield` で作り直し、`/buildlobby` でロビーだけ作り直し（オーナーのみ）。ロビーは `DB_KEY_LOBBY` が古ければ自動で作り直す。
 - 投球軌道（`04_pitches.js` 冒頭のコメント参照）は p=1 で必ず目標点に到達する式。到達時間 = `TIME_K / 球速`。

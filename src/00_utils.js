@@ -92,6 +92,14 @@ const U = (function () {
 		return false
 	}
 	// 削除済みのエンティティを二重に deleteEntity しない
+	// 捕まえられないエラーで止まった api 呼び出しを次の tick で報告する
+	let lastCall = ""
+	function checkLastCall() {
+		if (lastCall) {
+			warn("tick stopped in api." + lastCall, "Argument too large?")
+			lastCall = ""
+		}
+	}
 	const deletedIds = {}
 	let deletedN = 0
 	function call(name, args, fallback) {
@@ -112,15 +120,26 @@ const U = (function () {
 						return fallback
 					}
 			}
+			lastCall = name
 			const fn = api[name]
 			if (typeof fn !== "function") {
 				warn("api." + name, "not available")
 				return fallback
 			}
 			const r = fn.apply(api, args)
-			if (name.indexOf("reate") !== -1 && (typeof r === "string" || typeof r === "number")) created(r)
+			lastCall = ""
+			if (name.indexOf("reate") !== -1 && (typeof r === "string" || typeof r === "number")) {
+				created(r)
+				// 人型メッシュは頭だけでなく体ごと向きを変える（走る向き・打者/投手の向き）
+				if (name === "attemptCreateMeshEntity" && args[0] === "Person") {
+					try {
+						api.setTargetedPlayerSettingForEveryone(r, "lockHeadToBody", true, true)
+					} catch (e) {}
+				}
+			}
 			return r
 		} catch (e) {
+			lastCall = ""
 			warn("api." + name, e)
 			return fallback
 		}
@@ -197,6 +216,7 @@ const U = (function () {
 	}
 
 	return {
+		checkLastCall: checkLastCall,
 		clamp: clamp,
 		lerp: lerp,
 		rand: rand,
