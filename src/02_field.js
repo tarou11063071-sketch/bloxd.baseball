@@ -957,11 +957,18 @@ const Field = (function () {
 		return [hx(), gt(), hz() - CFG.FIELD.CATCHER_BACK]
 	}
 	// プレー中は Play の動く捕手に任せるので隠す
+	let catcherViewHide = false // 人間が打席にいる間は打者視点のじゃまになるので隠す
+	function hideCatcherForView(on) {
+		if (catcherViewHide === !!on) return
+		catcherViewHide = !!on
+		showCatcher(catcherShown)
+	}
 	function showCatcher(on) {
 		catcherShown = on
 		if (catcherId === null) return
 		const p = catcherSpot()
-		U.call("setPosition", [catcherId, p[0], on ? p[1] : p[1] - 6, p[2]])
+		const vis = on && !(catcherViewHide && CFG.FIELD.CATCHER_HIDE_FOR_BATTER)
+		U.call("setPosition", [catcherId, p[0], vis ? p[1] : p[1] - 6, p[2]])
 		U.call("setEntityRotation", [catcherId, 0, 0, 0]) // 投手(+Z)を向く
 	}
 	// aside=true で人間投手のじゃまにならない場所へよける
@@ -1212,6 +1219,7 @@ const Field = (function () {
 		setLamps: setLamps,
 		placeNpc: placeNpc,
 		showCatcher: showCatcher,
+		hideCatcherForView: hideCatcherForView,
 		catcherSpot: catcherSpot,
 		npcMesh: function () {
 			return npcId

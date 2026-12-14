@@ -189,11 +189,13 @@ const Batting = (function () {
 		createCursor()
 		updateCursor()
 		Bats.givePlayer(pid, 1)
+		Field.hideCatcherForView(true)
 	}
 	function exit(pid) {
 		if (batter !== pid) return
 		batter = null
 		Bats.takePlayer(pid)
+		Field.hideCatcherForView(false)
 		deleteCursor()
 		camFor = pid
 		resetCamera(pid)

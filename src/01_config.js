@@ -16,6 +16,7 @@ const CFG = {
 		LEFT_X: -1,
 		CATCHER_BACK: 1.5, // 捕手メッシュ: ホームベースから後ろへの距離
 		CATCHER_SIZE: 0.9,
+		CATCHER_HIDE_FOR_BATTER: true, // 人間の打者が打席にいる間は捕手メッシュを隠す（視界のじゃま対策）
 		// null: 最初に入ったプレイヤーの足元(参加3秒後)をホームベースにして自動生成。
 		// [x, y, z] を入れるとその地面ブロックをホームベース位置として生成する。
 		ORIGIN: null,

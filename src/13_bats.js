@@ -13,26 +13,34 @@ const Bats = (function () {
 
 	// ---------------- 腕・体のアニメーション ----------------
 	// side: +1 右打ち / -1 左打ち
+	// 右打者は「体の正面がホームベース側」になるよう胴を大きくひねり、
+	// 両手を後ろ肩（捕手側）の高さにそろえてバットを立てて構える。
+	// 回転 y は +で右回り（+Z→+X）。tw = 胴のひねり方向（右打者で +）
+	function tw(side) {
+		return -Field.LX() * side
+	}
 	function stanceAnim(side) {
+		const s = tw(side)
 		return {
 			animationDurationMs: 300,
 			loop: "hold-on-last-frame",
 			nodeAnimations: {
-				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [-2.3, 0, 0.35 * side] }] },
-				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [-2.1, 0, 0.55 * side] }] },
-				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [0, 0.5 * side, 0] }] },
+				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [0, 1.15 * s, 0] }] },
+				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [-1.35, 0.5 * s, 0.25 * s] }] },
+				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [0, 0, 0] }, { timeFraction: 1, rotation: [-1.45, 0.9 * s, 0.75 * s] }] },
 			},
 		}
 	}
+	// テイクバック → 腰が回って振り出し → ミート（体の正面が投手側）→ フォロースルー（左肩の上へ）
 	function swingAnim(side) {
-		const s = side
+		const s = tw(side)
 		return {
 			animationDurationMs: C.SWING_MS + 250,
 			loop: false,
 			nodeAnimations: {
-				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 0.6 * s, 0] }, { timeFraction: 0.45, rotation: [0, -0.3 * s, 0] }, { timeFraction: 0.75, rotation: [0, -1.1 * s, 0] }, { timeFraction: 1, rotation: [0, -0.9 * s, 0] }] },
-				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [-2.3, 0, 0.35 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0, -0.6 * s] }, { timeFraction: 0.75, rotation: [-1.9, 0, -1.3 * s] }, { timeFraction: 1, rotation: [-2.2, 0, -1.1 * s] }] },
-				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [-2.1, 0, 0.55 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0, -0.4 * s] }, { timeFraction: 0.75, rotation: [-1.8, 0, -1.2 * s] }, { timeFraction: 1, rotation: [-2.0, 0, -1.0 * s] }] },
+				TorsoNode: { timeline: [{ timeFraction: 0, rotation: [0, 1.3 * s, 0] }, { timeFraction: 0.45, rotation: [0, 0.2 * s, 0] }, { timeFraction: 0.75, rotation: [0, -0.9 * s, 0] }, { timeFraction: 1, rotation: [0, -1.1 * s, 0] }] },
+				ArmRightMesh: { timeline: [{ timeFraction: 0, rotation: [-1.35, 0.5 * s, 0.25 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0, 0] }, { timeFraction: 0.75, rotation: [-1.7, -0.5 * s, -0.6 * s] }, { timeFraction: 1, rotation: [-2.4, -0.6 * s, -0.8 * s] }] },
+				ArmLeftMesh: { timeline: [{ timeFraction: 0, rotation: [-1.45, 0.9 * s, 0.75 * s] }, { timeFraction: 0.45, rotation: [-1.5, 0.2 * s, 0.1 * s] }, { timeFraction: 0.75, rotation: [-1.6, -0.4 * s, -0.4 * s] }, { timeFraction: 1, rotation: [-2.3, -0.5 * s, -0.6 * s] }] },
 			},
 		}
 	}
@@ -67,7 +75,7 @@ const Bats = (function () {
 	function attachNpc(key, personId, stand, side) {
 		detach(key)
 		const s = side || 1
-		const hand = [stand[0] - Field.LX() * 0.18 * s, stand[1] + 1.05, stand[2] - 0.12]
+		const hand = [stand[0] - Field.LX() * 0.08 * s, stand[1] + 1.3, stand[2] - 0.28] // 後ろ肩（捕手側）の手元
 		const bat = U.call(
 			"attemptCreateMeshEntity",
 			["Box", { width: C.WIDTH, height: C.WIDTH, depth: C.LEN, diffuseColor: C.COLOR, emissiveColor: C.EMISSIVE, meshOffset: [0, 0, 0], hideDist: 90 }, ""],
