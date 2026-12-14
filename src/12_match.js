@@ -400,16 +400,43 @@ const Match = (function () {
 	}
 
 	// ---------------- 守備位置・メッシュ ----------------
+	// 守備位置。状況に合わせてシフトする（前進守備・ゲッツー態勢・引っ張り警戒・長打警戒）
 	function fielderSpot(pos) {
 		const hm = Field.home()
 		if (pos === "C") return [hm[0] + 2.4, hm[1], hm[2] - 2.8]
 		const fs = CFG.FIELDERS
+		const D = MC.SHIFT
 		for (let i = 0; i < fs.length; i++) {
 			if (fs[i].pos !== pos) continue
-			const a = U.deg2rad(fs[i].angle)
-			return [hm[0] + fs[i].dist * Math.sin(a), hm[1], hm[2] + fs[i].dist * Math.cos(a)]
+			let ang = fs[i].angle
+			let dist = fs[i].dist
+			if (active() && bases && cur && pos !== "P") {
+				const inf = fs[i].infield
+				const pull = cur.pid ? (Batting.hand(cur.pid) === "R" ? 1 : -1) : 1 // 右打者はレフト(+)側へ引っ張る
+				ang += pull * (inf ? D.PULL_IF : D.PULL_OF)
+				if (inf && bases[2] && outs < 2) dist *= D.INFIELD_IN // 三塁走者を還さない前進守備
+				else if (inf && bases[0] && outs < 2 && (pos === "2B" || pos === "SS")) {
+					dist -= D.DP_IN // ゲッツー態勢：二遊間は二塁寄り・浅め
+					ang += pos === "2B" ? D.DP_ANG : -D.DP_ANG
+				}
+				if (!inf) {
+					const lvP = abilLv(cur, "power")
+					dist += (lvP - 2) * D.OF_POWER // 長打力のある打者には深め
+					if (outs === 2) dist += D.OF_TWO_OUT
+				}
+			}
+			const a = U.deg2rad(ang)
+			return [hm[0] + dist * Math.sin(a), hm[1], hm[2] + dist * Math.cos(a)]
 		}
 		return hm
+	}
+	// 打者ごとに NPC 野手を守備位置へ（メッシュを動かすだけ）
+	function positionFielders() {
+		Play.clearReturning()
+		for (const pos in fielderMeshPos) {
+			const p = fielderSpot(pos)
+			U.call("setPosition", [fielderMeshPos[pos], p[0], p[1], p[2]])
+		}
 	}
 	function placeHumanFielder(m) {
 		if (!online(m.pid) || m.pos === "P") return
@@ -435,6 +462,7 @@ const Match = (function () {
 		if (id !== null && id !== undefined) U.call("deleteEntity", [id])
 	}
 	function refreshFielderMeshes() {
+		Play.clearReturning()
 		for (let i = 0; i < fielderMeshes.length; i++) delMesh(fielderMeshes[i])
 		fielderMeshes = []
 		fielderMeshPos = {}
@@ -492,6 +520,7 @@ const Match = (function () {
 		runnerPids = nowOn
 	}
 	function clearMeshes() {
+		Play.clearReturning()
 		for (let i = 0; i < fielderMeshes.length; i++) delMesh(fielderMeshes[i])
 		fielderMeshes = []
 		for (let j = 0; j < 3; j++) {
@@ -675,6 +704,7 @@ const Match = (function () {
 			}
 		} else showNpcBatter()
 		ensurePitcher()
+		positionFielders()
 		Pitching.scheduleNext(CFG.PITCH.FIRST_PITCH_MS)
 		const no = (B.idx % n) + 1
 		flashAll("middleTextUpper", function (p) {

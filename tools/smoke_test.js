@@ -564,6 +564,8 @@ function driveMatch(maxTicks, hook) {
 				if (!r.batter && r.prog > r.start + 0.3) playSeen.baseRunner = true
 			}
 			if (pa.ball.state === "thrown") playSeen.thrown = true
+			if (pa.ball.thr && pa.ball.thr.toF) playSeen.relay = true
+			if (pa.runners.some((r) => r.overrun)) playSeen.overrun = true
 		}
 		if (hook && hook(n) === true) break
 		tick()

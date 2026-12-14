@@ -71,6 +71,8 @@ node build.js --smoke    # さらに tools/smoke_test.js（モック api で実�
   結果は `Game.onPitchResult/onBattedResult` → `live.match`/`s.match` なら `Match` へ。打席番号 `paId` が一致しない結果は無視。
   打球は `Play.start(s)` が引き受ける（ホームラン・ふつうのファウル・スタジアム練習は従来どおり `Batting.judgeLanding`）。
   Play は `Match.playSetup` から守備9人・走者を受け取り、終わったら `res.play`（アウト数・得点・塁）を `Match.applyPlay` が反映。
+  CPUのリアルさ: 状況別の守備シフト（前進守備・ゲッツー態勢・引っ張り/長打警戒 `CFG.MATCH.SHIFT`）、反応＋加速、中継プレー、ダイビング、ファンブル、悪送球、
+  カバーが塁に着くのに合わせた送球、プレー後は走って定位置へ。走者はリード・ハーフウェイ・タッチアップ・一塁かけ抜け・塁を回る・塁の手前で次を狙う判断・性格差。
   人間の野手: モードA=自動で走って捕って送球（本人を setPosition で動かす）、モードB=本人が走って捕球→クリック or 自動で送球。調整値は `CFG.PLAY`。
 - 球場の生成: 生成済みフラグ（ロビーDB `DB_KEY_BUILT`）があれば作らない。途中で全員抜けても、終わったチャンクは `DB_KEY_CHUNKS` に記録して次回は続きから。
   ロビーDBが空でもプレイヤーDB（`PLAYER_KEY_ORIGIN`）に覚えた位置を使う。旧サイズ(v1)の球場は外側の古いフェンス等を片付けてから作る。

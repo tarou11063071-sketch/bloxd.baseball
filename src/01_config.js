@@ -207,7 +207,7 @@ const CFG = {
 		ENABLED: true,
 		SIM_DT: 0.05, // 打球軌道の計算刻み(秒)
 		SIM_S: 12, // 何秒先まで計算するか
-		ROLL_DECEL: 5.5, // 転がる打球の減速(m/秒²)
+		ROLL_DECEL: 3.8, // 転がる打球の減速(m/秒²)
 		ACCEL_S: 0.7, // 野手がトップスピードになるまで(秒)
 		LONG_THROW_PENALTY: 0.025, // 40mを超える送球は1mごとにこれだけ余裕が要る（外野からの一塁送球は普通は間に合わない）
 		REACT_S: 0.35, // 野手の反応時間
@@ -222,7 +222,8 @@ const CFG = {
 		RUN_START_S: 0.35, // 打者走者のスタート遅れ
 		TURN_S: 0.3, // 塁を回るロス
 		BASE_TIME_K: 1.0,
-		AGGR: 0.85, // 走塁の積極性（小さいほど慎重）
+		AGGR: 0.95, // 走塁の積極性（小さいほど慎重）
+		PREDECIDE: 0.3, // 塁の手前この割合で次の塁を狙うか決める
 		MAX_MS: 22000, // プレーの最大時間
 		END_DELAY_MS: 700, // プレー終了→ボール消去
 		HUMAN_AUTO_THROW_MS: 1200, // 人間（守備モードB）が捕ってから自動送球まで
@@ -230,6 +231,29 @@ const CFG = {
 		GLOW: true, // 打球に光る目印
 		GLOW_SIZE: 0.32,
 		MIN_FIELD_S: 0.25, // 打った直後この時間は誰も捕れない
+		// 守備のリアルさ
+		RELAY_MIN: 62, // この距離より深い外野の打球は内野手が中継に入る
+		RELAY_POS: 0.45, // 中継の位置（落下点→二塁の何割外野寄り）
+		RELAY_THROW_MIN: 55, // この距離以上の送球は中継を使う
+		RELAY_TRANSFER_S: 0.35, // 中継の持ち替え
+		THROW_ERR: 0.018, // 悪送球の基本確率（距離・肩で増える）
+		ERR_DELAY_S: 1.0, // 悪送球を拾うまでのロス
+		DIVE_R: 1.3, // ダイビングで届く追加距離
+		DIVE_P: 0.55, // ダイビングの成功率（守備力で上下）
+		DIVE_DOWN_S: 0.7, // 飛びついた後に起き上がるまで
+		BOBBLE: 0.035, // ゴロをファンブルする確率（守備力で上下）
+		BOBBLE_S: 0.9, // ファンブルのロス
+		RETURN_SPEED: 6, // プレー後に守備位置へ戻る速さ
+		RETURN_MAX_MS: 3000,
+		// 走塁のリアルさ
+		LEAD: 0.1, // 塁上の走者のリード（塁間の割合）
+		HALFWAY: 0.4, // 外野フライでハーフウェイまで出る
+		HALFWAY_MIN_S: 2.2, // 捕球まで何秒以上あればハーフウェイ
+		OVERRUN_1B: 0.15, // 一塁のかけ抜け
+		ROUND_BASE: 0.18, // 外野へ抜けた打球で塁を回る
+		RUN_ACC0: 0.45, // 止まった状態からのスタートの速さ（トップスピード比）
+		RUN_ACCEL_S: 1.1, // トップスピードまでの時間
+		TURN_RUNT: 0.55, // 塁を回るときの減速（加速の途中に戻す）
 		// 守備位置ごとの補正（react: 反応の遅れ+秒, reach: 捕球範囲の倍率）
 		ROLE: { P: { react: 0.3, reach: 0.7 }, C: { react: 0.2, reach: 0.8 }, LF: { react: 0.6, reach: 0.85, pickup: 0.5 }, CF: { react: 0.55, reach: 0.85, pickup: 0.5 }, RF: { react: 0.6, reach: 0.85, pickup: 0.5 }, "2B": { react: 0.15 }, SS: { react: 0.15 } },
 		MARKER: true, // 落下点マーカー
@@ -303,6 +327,8 @@ const CFG = {
 		AUTO_THROW_MS: 1500, // 捕球後この時間クリックが無ければ自動送球
 		THROW_SPEED: 32, // 送球の速さ(m/秒)
 		STEAL_BASE: 0.62, // 盗塁成功率の基本値（走力で上下）
+		// 守備シフト（打者・状況ごと）
+		SHIFT: { PULL_IF: 3, PULL_OF: 4, INFIELD_IN: 0.8, DP_IN: 2.5, DP_ANG: 2, OF_POWER: 2.5, OF_TWO_OUT: 2 },
 		// 報酬 [XP, コイン]
 		REWARD: {
 			WIN: [220, 160],

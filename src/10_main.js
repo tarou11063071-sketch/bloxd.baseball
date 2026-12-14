@@ -296,6 +296,7 @@ tick = function (ms) {
 	}
 	try {
 		Minigames.tick(t)
+		Play.tick(t)
 		BB_padTick(t)
 	} catch (e) {
 		U.warn("minigames", e)

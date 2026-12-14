@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-14T08:12:22.066Z
+// Built: 2026-12-14T08:19:50.304Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -420,7 +420,7 @@ const CFG = {
 		ENABLED: true,
 		SIM_DT: 0.05, // 打球軌道の計算刻み(秒)
 		SIM_S: 12, // 何秒先まで計算するか
-		ROLL_DECEL: 5.5, // 転がる打球の減速(m/秒²)
+		ROLL_DECEL: 3.8, // 転がる打球の減速(m/秒²)
 		ACCEL_S: 0.7, // 野手がトップスピードになるまで(秒)
 		LONG_THROW_PENALTY: 0.025, // 40mを超える送球は1mごとにこれだけ余裕が要る（外野からの一塁送球は普通は間に合わない）
 		REACT_S: 0.35, // 野手の反応時間
@@ -435,7 +435,8 @@ const CFG = {
 		RUN_START_S: 0.35, // 打者走者のスタート遅れ
 		TURN_S: 0.3, // 塁を回るロス
 		BASE_TIME_K: 1.0,
-		AGGR: 0.85, // 走塁の積極性（小さいほど慎重）
+		AGGR: 0.95, // 走塁の積極性（小さいほど慎重）
+		PREDECIDE: 0.3, // 塁の手前この割合で次の塁を狙うか決める
 		MAX_MS: 22000, // プレーの最大時間
 		END_DELAY_MS: 700, // プレー終了→ボール消去
 		HUMAN_AUTO_THROW_MS: 1200, // 人間（守備モードB）が捕ってから自動送球まで
@@ -443,6 +444,29 @@ const CFG = {
 		GLOW: true, // 打球に光る目印
 		GLOW_SIZE: 0.32,
 		MIN_FIELD_S: 0.25, // 打った直後この時間は誰も捕れない
+		// 守備のリアルさ
+		RELAY_MIN: 62, // この距離より深い外野の打球は内野手が中継に入る
+		RELAY_POS: 0.45, // 中継の位置（落下点→二塁の何割外野寄り）
+		RELAY_THROW_MIN: 55, // この距離以上の送球は中継を使う
+		RELAY_TRANSFER_S: 0.35, // 中継の持ち替え
+		THROW_ERR: 0.018, // 悪送球の基本確率（距離・肩で増える）
+		ERR_DELAY_S: 1.0, // 悪送球を拾うまでのロス
+		DIVE_R: 1.3, // ダイビングで届く追加距離
+		DIVE_P: 0.55, // ダイビングの成功率（守備力で上下）
+		DIVE_DOWN_S: 0.7, // 飛びついた後に起き上がるまで
+		BOBBLE: 0.035, // ゴロをファンブルする確率（守備力で上下）
+		BOBBLE_S: 0.9, // ファンブルのロス
+		RETURN_SPEED: 6, // プレー後に守備位置へ戻る速さ
+		RETURN_MAX_MS: 3000,
+		// 走塁のリアルさ
+		LEAD: 0.1, // 塁上の走者のリード（塁間の割合）
+		HALFWAY: 0.4, // 外野フライでハーフウェイまで出る
+		HALFWAY_MIN_S: 2.2, // 捕球まで何秒以上あればハーフウェイ
+		OVERRUN_1B: 0.15, // 一塁のかけ抜け
+		ROUND_BASE: 0.18, // 外野へ抜けた打球で塁を回る
+		RUN_ACC0: 0.45, // 止まった状態からのスタートの速さ（トップスピード比）
+		RUN_ACCEL_S: 1.1, // トップスピードまでの時間
+		TURN_RUNT: 0.55, // 塁を回るときの減速（加速の途中に戻す）
 		// 守備位置ごとの補正（react: 反応の遅れ+秒, reach: 捕球範囲の倍率）
 		ROLE: { P: { react: 0.3, reach: 0.7 }, C: { react: 0.2, reach: 0.8 }, LF: { react: 0.6, reach: 0.85, pickup: 0.5 }, CF: { react: 0.55, reach: 0.85, pickup: 0.5 }, RF: { react: 0.6, reach: 0.85, pickup: 0.5 }, "2B": { react: 0.15 }, SS: { react: 0.15 } },
 		MARKER: true, // 落下点マーカー
@@ -516,6 +540,8 @@ const CFG = {
 		AUTO_THROW_MS: 1500, // 捕球後この時間クリックが無ければ自動送球
 		THROW_SPEED: 32, // 送球の速さ(m/秒)
 		STEAL_BASE: 0.62, // 盗塁成功率の基本値（走力で上下）
+		// 守備シフト（打者・状況ごと）
+		SHIFT: { PULL_IF: 3, PULL_OF: 4, INFIELD_IN: 0.8, DP_IN: 2.5, DP_ANG: 2, OF_POWER: 2.5, OF_TWO_OUT: 2 },
 		// 報酬 [XP, コイン]
 		REWARD: {
 			WIN: [220, 160],
@@ -5409,6 +5435,7 @@ tick = function (ms) {
 	}
 	try {
 		Minigames.tick(t)
+		Play.tick(t)
 		BB_padTick(t)
 	} catch (e) {
 		U.warn("minigames", e)
@@ -6828,16 +6855,43 @@ const Match = (function () {
 	}
 
 	// ---------------- 守備位置・メッシュ ----------------
+	// 守備位置。状況に合わせてシフトする（前進守備・ゲッツー態勢・引っ張り警戒・長打警戒）
 	function fielderSpot(pos) {
 		const hm = Field.home()
 		if (pos === "C") return [hm[0] + 2.4, hm[1], hm[2] - 2.8]
 		const fs = CFG.FIELDERS
+		const D = MC.SHIFT
 		for (let i = 0; i < fs.length; i++) {
 			if (fs[i].pos !== pos) continue
-			const a = U.deg2rad(fs[i].angle)
-			return [hm[0] + fs[i].dist * Math.sin(a), hm[1], hm[2] + fs[i].dist * Math.cos(a)]
+			let ang = fs[i].angle
+			let dist = fs[i].dist
+			if (active() && bases && cur && pos !== "P") {
+				const inf = fs[i].infield
+				const pull = cur.pid ? (Batting.hand(cur.pid) === "R" ? 1 : -1) : 1 // 右打者はレフト(+)側へ引っ張る
+				ang += pull * (inf ? D.PULL_IF : D.PULL_OF)
+				if (inf && bases[2] && outs < 2) dist *= D.INFIELD_IN // 三塁走者を還さない前進守備
+				else if (inf && bases[0] && outs < 2 && (pos === "2B" || pos === "SS")) {
+					dist -= D.DP_IN // ゲッツー態勢：二遊間は二塁寄り・浅め
+					ang += pos === "2B" ? D.DP_ANG : -D.DP_ANG
+				}
+				if (!inf) {
+					const lvP = abilLv(cur, "power")
+					dist += (lvP - 2) * D.OF_POWER // 長打力のある打者には深め
+					if (outs === 2) dist += D.OF_TWO_OUT
+				}
+			}
+			const a = U.deg2rad(ang)
+			return [hm[0] + dist * Math.sin(a), hm[1], hm[2] + dist * Math.cos(a)]
 		}
 		return hm
+	}
+	// 打者ごとに NPC 野手を守備位置へ（メッシュを動かすだけ）
+	function positionFielders() {
+		Play.clearReturning()
+		for (const pos in fielderMeshPos) {
+			const p = fielderSpot(pos)
+			U.call("setPosition", [fielderMeshPos[pos], p[0], p[1], p[2]])
+		}
 	}
 	function placeHumanFielder(m) {
 		if (!online(m.pid) || m.pos === "P") return
@@ -6863,6 +6917,7 @@ const Match = (function () {
 		if (id !== null && id !== undefined) U.call("deleteEntity", [id])
 	}
 	function refreshFielderMeshes() {
+		Play.clearReturning()
 		for (let i = 0; i < fielderMeshes.length; i++) delMesh(fielderMeshes[i])
 		fielderMeshes = []
 		fielderMeshPos = {}
@@ -6920,6 +6975,7 @@ const Match = (function () {
 		runnerPids = nowOn
 	}
 	function clearMeshes() {
+		Play.clearReturning()
 		for (let i = 0; i < fielderMeshes.length; i++) delMesh(fielderMeshes[i])
 		fielderMeshes = []
 		for (let j = 0; j < 3; j++) {
@@ -7103,6 +7159,7 @@ const Match = (function () {
 			}
 		} else showNpcBatter()
 		ensurePitcher()
+		positionFielders()
 		Pitching.scheduleNext(CFG.PITCH.FIRST_PITCH_MS)
 		const no = (B.idx % n) + 1
 		flashAll("middleTextUpper", function (p) {
@@ -8304,6 +8361,7 @@ const Play = (function () {
 	// ---------------- 座標 ----------------
 	// 塁の位置（0=本塁 1=一塁 2=二塁 3=三塁 4=本塁）
 	function basePt(k) {
+		k = Math.round(k)
 		if (k <= 0 || k >= 4) return Field.home()
 		return Field.basePos(k - 1)
 	}
@@ -8443,6 +8501,10 @@ const Play = (function () {
 		for (let i = 0; i < pl.runners.length; i++) {
 			const r = pl.runners[i]
 			if (r.steal) r.prog = r.start + 0.25 // 盗塁でスタートを切っていた
+			else if (!r.batter && r.start < 3) {
+				r.prog = r.start + PC.LEAD // リードを取っている
+				if (r.target === r.start) r.target = r.prog // 打球を見てから判断（すぐ帰塁しない）
+			}
 		}
 		cur = pl
 		s.play = pl
@@ -8526,7 +8588,7 @@ const Play = (function () {
 		F.reach *= R.reach || 1
 	}
 	function mkRunner(pl, info, start, isBatter) {
-		const r = { m: info.m, ref: info.ref || null, pid: info.pid || null, speed: info.speed, start: start, prog: start, target: start, state: "run", batter: isBatter, forced: false, steal: !!info.steal, mesh: null, tagged: false, mustReturn: false, delay: isBatter ? PC.RUN_START_S : 0, name: info.name || "" }
+		const r = { aggr: U.rand(0.88, 1.12), runT: 0, m: info.m, ref: info.ref || null, pid: info.pid || null, speed: info.speed, start: start, prog: start, target: start, state: "run", batter: isBatter, forced: false, steal: !!info.steal, mesh: null, tagged: false, mustReturn: false, delay: isBatter ? PC.RUN_START_S : 0, name: info.name || "" }
 		// 人間の打者走者・NPC走者はメッシュで走らせる（人間の塁上走者は本人を動かす）
 		if (isBatter || !r.pid) r.mesh = mkPerson(runnerPos(start), r.name)
 		if (!isBatter && !r.pid && info.mesh) {
@@ -8613,7 +8675,21 @@ const Play = (function () {
 				}
 			}
 		}
-		for (let f = 0; f < pl.fielders.length; f++) pl.fielders[f].cover = 0
+		for (let f = 0; f < pl.fielders.length; f++) {
+			pl.fielders[f].cover = 0
+			pl.fielders[f].relay = false
+		}
+		// 外野の深い打球：中継に入る内野手（レフト側=遊撃手 / ライト側=二塁手）
+		pl.relayBy = null
+		const OF = pl.chaser && (pl.chaser.pos === "LF" || pl.chaser.pos === "CF" || pl.chaser.pos === "RF")
+		if (OF && Field.polarOf(tp).r > PC.RELAY_MIN) {
+			const rl = by[spray >= 0 ? "SS" : "2B"] || by["SS"]
+			if (rl && rl !== pl.chaser) {
+				rl.relay = true
+				rl.cover = -1
+				pl.relayBy = rl
+			}
+		}
 		take(4, ["C", "P"])
 		take(1, ["1B", "P", "2B"])
 		take(2, spray >= 0 ? ["2B", "SS"] : ["SS", "2B"])
@@ -8622,7 +8698,11 @@ const Play = (function () {
 		for (let f = 0; f < pl.fielders.length; f++) {
 			const F = pl.fielders[f]
 			if (F === pl.chaser) F.goal = [tp[0], tp[2]]
-			else if (F.cover) {
+			else if (F.relay) {
+				// 落下点と二塁(三塁寄りなら三塁)を結ぶ線上、外野寄り 45% の位置
+				const b2 = basePt(2)
+				F.goal = [tp[0] + (b2[0] - tp[0]) * PC.RELAY_POS, tp[2] + (b2[2] - tp[2]) * PC.RELAY_POS]
+			} else if (F.cover > 0) {
 				const b = basePt(F.cover)
 				F.goal = [b[0], b[2]]
 			} else if (F.pos === "LF" || F.pos === "CF" || F.pos === "RF") {
@@ -8646,7 +8726,8 @@ const Play = (function () {
 		const c = pl.chaser
 		const tp = pl.path.pts[pl.icIndex].p
 		const tBall = Math.max(pl.icIndex * PC.SIM_DT - (t - pl.t0) / 1000, dist2(c.p, tp) / c.speed)
-		return tBall + PC.PICKUP_S + dist2(tp, b) / c.arm + PC.RELEASE_S
+		const pick = pl.path.pts[pl.icIndex].air ? 0 : PC.PICKUP_S + ((PC.ROLE[c.pos] && PC.ROLE[c.pos].pickup) || 0)
+		return tBall + pick + dist2(tp, b) / c.arm + PC.RELEASE_S
 	}
 	function occupiedAhead(pl, r, k) {
 		for (let i = 0; i < pl.runners.length; i++) {
@@ -8662,7 +8743,9 @@ const Play = (function () {
 		if (r.mustReturn) return
 		// 捕られそうなフライの間は塁で待つ（2アウトなら走る）
 		if (pl.ball.state === "loose" && pl.path.pts[pl.icIndex].air && !r.batter && pl.outsBefore < 2 && !pl.caught && k === r.start) {
-			r.target = k
+			// 捕られるまで時間がある外野フライ：一・二塁の走者はハーフウェイまで出て様子を見る（三塁走者はタッチアップに備えて塁で待つ）
+			const left = pl.icIndex * PC.SIM_DT - (t - pl.t0) / 1000
+			r.target = r.start < 3 && left > PC.HALFWAY_MIN_S ? r.start + PC.HALFWAY : k
 			r.state = "wait"
 			return
 		}
@@ -8676,7 +8759,8 @@ const Play = (function () {
 		if (!occupiedAhead(pl, r, nk)) {
 			const tRun = PC.BASE_TIME_K * (CFG.FIELD.BASE_DIST / r.speed) + PC.TURN_S
 			const tDef = defenseTime(pl, nk, t)
-			const aggr = PC.AGGR * (pl.outsBefore + pl.outs >= 2 ? 1.12 : 1)
+			// 走者ごとの性格（積極的/慎重）・2アウトは積極的・本塁突入は少し慎重
+			const aggr = PC.AGGR * (r.aggr || 1) * (pl.outsBefore + pl.outs >= 2 ? 1.12 : 1) * (nk === 4 ? 0.95 : 1)
 			if (tRun < tDef * aggr) {
 				r.target = nk
 				r.state = "run"
@@ -8685,17 +8769,40 @@ const Play = (function () {
 		}
 		r.target = k
 		r.state = "safe"
+		// 止まるときはオーバーラン/ベースを回ってから戻る（一塁はかけ抜け・外野へ抜けた打球は大きく回る）
+		if (k >= 1 && k <= 3 && r.prog >= k - 0.001 && r.lastRun) {
+			const ofBall = pl.ball.state === "loose" || (pl.ball.holder && Field.polarOf(pl.ball.holder.p).r > 45)
+			if (r.batter && k === 1) r.overrun = k + PC.OVERRUN_1B
+			else if (ofBall) r.overrun = k + PC.ROUND_BASE
+			if (r.overrun) r.target = r.overrun
+		}
 	}
 
 	// ---------------- 送球 ----------------
-	function throwTo(pl, F, k, t) {
-		const b = basePt(k)
+	// k = 塁（toF があれば中継の野手へ）
+	function throwTo(pl, F, k, t, toF) {
+		const b = toF ? [toF.goal ? toF.goal[0] : toF.p[0], 0, toF.goal ? toF.goal[1] : toF.p[2]] : basePt(k)
 		const from = [F.p[0], Field.groundTop() + 1.5, F.p[2]]
-		const to = [b[0], Field.groundTop() + 1.2, b[2]]
+		let to = [b[0], Field.groundTop() + 1.2, b[2]]
 		const d = dist2(from, to)
-		const t0 = t + PC.RELEASE_S * 1000
-		pl.ball = { state: "thrown", holder: null, thr: { from: from, to: to, k: k, t0: t0, t1: t0 + (d / F.arm) * 1000, h: Math.min(4, d * 0.06), by: F }, touched: true }
+		// 悪送球：遠いほど・肩が弱いほど起きやすい
+		const err = !toF && Math.random() < PC.THROW_ERR * (1 + d / 40) * (PC.THROW_SPEED / F.arm)
+		if (err) to = [to[0] + U.rand(-1, 1) * 2.5, to[1] + U.rand(0.3, 1.2), to[2] + U.rand(-1, 1) * 2.5]
+		let t0 = t + PC.RELEASE_S * 1000
+		let t1 = t0 + (d / F.arm) * 1000
+		// 受ける野手がまだ塁に着いていなければ、着くのに合わせて投げる
+		const cv = !toF && pl.coverBy && pl.coverBy[k]
+		if (cv && cv !== F) {
+			const tc = t + (dist2(cv.p, b) / cv.speed) * 1000
+			if (tc > t1) {
+				t0 += tc - t1
+				t1 = tc
+			}
+		}
+		if (err) t1 += PC.ERR_DELAY_S * 1000
+		pl.ball = { state: "thrown", holder: null, thr: { from: from, to: to, k: k, toF: toF || null, err: err, t0: t0, t1: t1, h: Math.min(4, d * 0.06), by: F }, touched: true }
 		pl.throws++
+		F.goal = [F.p[0], F.p[2]]
 	}
 	// 捕球者 F がどこへ投げるか（アウトにできる一番先の走者）。投げないなら false
 	function chooseThrow(pl, F, t) {
@@ -8704,7 +8811,7 @@ const Play = (function () {
 			const r = pl.runners[i]
 			if (r.state === "out" || r.state === "scored" || r.state === "safe" || r.state === "wait") continue
 			const k = r.target
-			if (Math.abs(r.prog - k) < 0.001) continue
+			if (k !== Math.round(k) || Math.abs(r.prog - k) < 0.001) continue // リード・ハーフウェイ・オーバーラン中は塁に向かっていない
 			const tRun = (Math.abs(k - r.prog) * CFG.FIELD.BASE_DIST) / r.speed + (r.delay || 0)
 			const b = basePt(k)
 			const dSelf = dist2(F.p, b)
@@ -8721,6 +8828,11 @@ const Play = (function () {
 			}
 		}
 		if (best) {
+			const rl = pl.relayBy
+			if (!best.self && rl && rl !== F && dist2(F.p, basePt(best.k)) > PC.RELAY_THROW_MIN && rl.goal && dist2(rl.p, [rl.goal[0], 0, rl.goal[1]]) < 6) {
+				throwTo(pl, F, best.k, t, rl) // 中継へ
+				return true
+			}
 			if (best.self) {
 				// 自分でベースを踏む / タッチ
 				F.goal = [basePt(best.k)[0], basePt(best.k)[2]]
@@ -8735,12 +8847,21 @@ const Play = (function () {
 			if (r.state === "run" && (!lead || r.target > lead.target)) lead = r
 		}
 		if (lead && pl.throws < PC.MAX_THROWS && lead.target <= 4) {
-			const k = Math.min(4, lead.target)
+			const k = Math.min(4, Math.ceil(lead.target - 0.001))
 			const b = basePt(k)
 			if (dist2(F.p, b) > 8) {
-				throwTo(pl, F, k, t)
+				const rl = pl.relayBy
+				if (rl && rl !== F && dist2(F.p, b) > PC.RELAY_THROW_MIN && rl.goal) throwTo(pl, F, k, t, rl)
+				else throwTo(pl, F, k, t)
 				return true
 			}
+		}
+		// 誰も走っていない：外野からは内野へ返球
+		if (!lead && Field.polarOf(F.p).r > 50 && pl.throws < PC.MAX_THROWS) {
+			const rl = pl.relayBy
+			if (rl && rl !== F) throwTo(pl, F, 2, t, rl)
+			else throwTo(pl, F, 2, t)
+			return true
 		}
 		return false
 	}
@@ -8803,6 +8924,7 @@ const Play = (function () {
 		}
 		if (pl.ended) return
 		Balls.move(rec, bp)
+		pl.ballPos = bp
 		if (B.state !== "held") Balls.trail(rec, B.state === "thrown" ? [140, 220, 255] : [255, 230, 60], PC.TRAIL_N, 0.5)
 		if (pl.glow !== undefined && pl.glow !== null) U.call("setPosition", [pl.glow, bp[0], bp[1] + CFG.MESH_Y_OFFSET, bp[2]])
 
@@ -8843,7 +8965,7 @@ const Play = (function () {
 			const st = pl.runners[i].state
 			if (st === "run" || st === "wait") busy = true
 		}
-		const settledBall = pl.ball.state === "held" && pl.ball.stepTo === undefined && !pl.ball.waitHuman
+		const settledBall = pl.ball.state === "held" && pl.ball.stepTo === undefined && !pl.ball.waitHuman && !(pl.ball.busyUntil && t < pl.ball.busyUntil)
 		if (!busy && settledBall && t - pl.t0 > 600) return end(pl, t)
 		if (t - pl.t0 > PC.MAX_MS) return end(pl, t)
 	}
@@ -8859,11 +8981,20 @@ const Play = (function () {
 		}
 		if (!F.started && (t - pl.t0) / 1000 < F.react) return
 		F.started = true
+		if (F.downUntil && t < F.downUntil) return
 		if (!F.goal) return
 		const dx = F.goal[0] - F.p[0],
 			dz = F.goal[1] - F.p[2]
 		const d = Math.sqrt(dx * dx + dz * dz)
-		if (d < 0.05) return
+		if (d < 0.05) {
+			F.runT = 0
+			// 止まっている野手はボールの方を向く
+			if (F.mesh !== null && F.mesh !== undefined && t - (F.rotAt || 0) > 300 && pl.ballPos) {
+				F.rotAt = t
+				U.call("setEntityRotation", [F.mesh, 0, Math.atan2(pl.ballPos[0] - F.p[0], pl.ballPos[2] - F.p[2]), 0])
+			}
+			return
+		}
 		F.runT = (F.runT || 0) + sec
 		const step = Math.min(d, F.speed * Math.min(1, F.runT / PC.ACCEL_S) * sec)
 		F.p = [F.p[0] + (dx / d) * step, Field.groundTop(), F.p[2] + (dz / d) * step]
@@ -8885,7 +9016,21 @@ const Play = (function () {
 			const F = pl.fielders[f]
 			const reach = F.mode === "B" ? CFG.MATCH.PICKUP_R : F.reach
 			if (F.mode !== "B" && F !== pl.chaser && dist2(F.p, bp) > reach * 0.7) continue
-			if (dist2(F.p, bp) > reach) continue
+			const dd = dist2(F.p, bp)
+			let dive = false
+			if (dd > reach) {
+				// あと少し届かない：ダイビング（1回だけ・守備力が高いほど成功）
+				if (F.mode === "B" || F !== pl.chaser || F.dived || dd > reach + PC.DIVE_R || bp[1] - gt > 1.6) continue
+				F.dived = true
+				if (Math.random() > PC.DIVE_P * (F.reach / PC.REACH)) {
+					F.downUntil = t + PC.DIVE_DOWN_S * 1000 // 飛びついたが届かず、起き上がるまで動けない
+					continue
+				}
+				dive = true
+			}
+			// ゴロのファンブル（守備力が低いほど多い）
+			let bobble = false
+			if (!a.air && F.mode !== "B" && Math.random() < PC.BOBBLE * (PC.REACH / F.reach)) bobble = true
 			// 捕球！
 			pl.ball = { state: "held", holder: F, thr: null, touched: true }
 			if (!pl.firstBy) pl.firstBy = F
@@ -8904,7 +9049,7 @@ const Play = (function () {
 					F.fine = true
 				}
 				flashAll(function (p) {
-					return "🧤 " + (F.pid ? Game.name(F.pid) : posName(F.pos, p)) + L(p, " ナイスキャッチ！", " makes the catch!")
+					return "🧤 " + (F.pid ? Game.name(F.pid) : posName(F.pos, p)) + (dive ? L(p, " ダイビングキャッチ！", " with a diving catch!") : L(p, " ナイスキャッチ！", " makes the catch!"))
 				})
 				for (let i = 1; i < pl.runners.length; i++) {
 					const r = pl.runners[i]
@@ -8927,7 +9072,18 @@ const Play = (function () {
 			} else {
 				pl.ball.waitHuman = 0
 				pl.ball.pickAt = t
-				afterCatch(pl, F, t + (PC.PICKUP_S + (a.air ? 0 : (PC.ROLE[F.pos] && PC.ROLE[F.pos].pickup) || 0)) * 1000)
+				let extra = (a.air ? 0 : (PC.ROLE[F.pos] && PC.ROLE[F.pos].pickup) || 0) + (dive ? PC.DIVE_DOWN_S : 0)
+				if (bobble) {
+					extra += PC.BOBBLE_S
+					flashAll(function (p) {
+						return "⚠ " + posName(F.pos, p) + L(p, " ファンブル！", " bobbles it!")
+					})
+				} else if (dive && !a.air)
+					flashAll(function (p) {
+						return "🧤 " + posName(F.pos, p) + L(p, " 飛びついて止めた！", " dives to stop it!")
+					})
+				pl.ball.busyUntil = t + (PC.PICKUP_S + extra) * 1000
+				afterCatch(pl, F, t + (PC.PICKUP_S + extra) * 1000)
 			}
 			return
 		}
@@ -8952,6 +9108,20 @@ const Play = (function () {
 	function receive(pl, t) {
 		const th = pl.ball.thr
 		const k = th.k
+		if (th.toF) {
+			// 中継が受けて、すぐ持ち替えて次へ
+			const R = th.toF
+			pl.ball = { state: "held", holder: R, thr: null, touched: true }
+			R.goal = [R.p[0], R.p[2]]
+			const S0 = CFG.SOUNDS.CATCH
+			U.call("broadcastSound", [S0[0], S0[1], S0[2], { playerIdOrPos: R.p, maxHearDist: 50, refDistance: 6 }])
+			afterCatch(pl, R, t + PC.RELAY_TRANSFER_S * 1000)
+			return
+		}
+		if (th.err)
+			flashAll(function (p) {
+				return "⚠ " + L(p, "悪送球！", "Wild throw!")
+			})
 		let F = pl.coverBy && pl.coverBy[k]
 		if (!F) {
 			// 一番近い野手が受ける
@@ -8961,9 +9131,16 @@ const Play = (function () {
 			F = best
 		}
 		const b = basePt(k)
-		F.p = [b[0], Field.groundTop(), b[2]]
+		const atBase = dist2(F.p, b) < 3
+		if (atBase) F.p = [b[0], Field.groundTop(), b[2]]
+		else F.p = [th.to[0], Field.groundTop(), th.to[2]] // 塁に間に合わなかった：ボールの所で受ける
 		if (F.mesh !== null && F.mesh !== undefined) U.call("setPosition", [F.mesh, F.p[0], F.p[1], F.p[2]])
 		pl.ball = { state: "held", holder: F, thr: null, touched: true }
+		if (!atBase) {
+			// 塁から離れて捕った → 走者はセーフ。持った野手が判断し直す
+			if (pl.throws < PC.MAX_THROWS) chooseThrow(pl, F, t + 300)
+			return
+		}
 		const S = CFG.SOUNDS.CATCH
 		U.call("broadcastSound", [S[0], S[1], S[2], { playerIdOrPos: b, maxHearDist: 60, refDistance: 8 }])
 		tagBase(pl, k, t)
@@ -8989,13 +9166,27 @@ const Play = (function () {
 			return
 		}
 		if (Math.abs(r.prog - r.target) < 0.0005) {
+			if (r.overrun) {
+				// オーバーラン/ベースを回った → 塁へ戻る
+				r.target = Math.floor(r.overrun)
+				r.overrun = 0
+				r.lastRun = false
+				placeRunner(r)
+				return
+			}
 			if (r.mustReturn && pl.caught) {
 				// 帰塁できた → タッチアップで進めるか判断
 				r.mustReturn = false
 				r.tagged = true
 				r.state = "safe"
 				decide(pl, r, t)
-			} else if (r.state === "run" || r.state === "wait") decide(pl, r, t)
+			} else if (r.state === "run" || r.state === "wait") {
+				r.lastRun = r.state === "run"
+				const was = r.target
+				decide(pl, r, t)
+				if (r.state === "run" && r.target > was) r.runT = Math.min(r.runT, PC.TURN_RUNT) // 塁を回るときは少し減速
+				else if (r.state !== "run") r.runT = 0
+			}
 			if (r.prog >= 4 - 0.0005) {
 				score(pl, r, t)
 				return
@@ -9006,11 +9197,29 @@ const Play = (function () {
 			}
 		}
 		const dir = r.target > r.prog ? 1 : -1
-		const step = (r.speed * sec) / CFG.FIELD.BASE_DIST
+		r.runT += sec
+		const acc = Math.min(1, PC.RUN_ACC0 + r.runT / PC.RUN_ACCEL_S) // 止まった所からの加速
+		const step = (r.speed * acc * sec) / CFG.FIELD.BASE_DIST
 		const before = r.prog
 		r.prog = dir > 0 ? Math.min(r.target, r.prog + step) : Math.max(r.target, r.prog - step)
+		// 塁の手前で打球を見て「回るか」を先に決める（外野へ抜けた打球）
+		if (dir > 0 && !r.overrun && !r.preDecided && r.target === Math.round(r.target) && r.target < 4 && r.target - r.prog < PC.PREDECIDE && r.target - r.prog > 0 && pl.ball.state !== "held") {
+			r.preDecided = true
+			const k = r.target
+			const nk = k + 1
+			if (!occupiedAhead(pl, r, nk)) {
+				const tRun = ((k - r.prog) * CFG.FIELD.BASE_DIST) / r.speed + (CFG.FIELD.BASE_DIST / r.speed) + PC.TURN_S
+				const aggr = PC.AGGR * (r.aggr || 1) * (pl.outsBefore + pl.outs >= 2 ? 1.12 : 1) * (nk === 4 ? 0.95 : 1)
+				if (tRun < defenseTime(pl, nk, t) * aggr) {
+					r.forced = false
+					r.target = nk // 減速せずに回る
+					r.preDecided = false
+				}
+			}
+		}
+		if (Math.abs(r.prog - Math.round(r.prog)) < 0.001) r.preDecided = false
 		// 途中で「この先は間に合わない」なら引き返す（押し出しのない走者だけ・半分まで）
-		if (dir > 0 && !r.forced && !r.batter && r.prog - Math.floor(before) < 0.5 && pl.ball.state !== "loose") {
+		if (dir > 0 && !r.forced && !r.batter && !r.overrun && r.target === Math.round(r.target) && r.prog - Math.floor(before) < 0.5 && pl.ball.state !== "loose") {
 			const k = r.target
 			const tRun = ((k - r.prog) * CFG.FIELD.BASE_DIST) / r.speed
 			if (defenseTime(pl, k, t) + 0.3 < tRun) {
@@ -9149,15 +9358,15 @@ const Play = (function () {
 		for (let i = 0; i < pl.cams.length; i++) U.call("setClientOption", [pl.cams[i], "gameCamera", { mode: "default", blendInMs: 300 }])
 		Batting.finishFor(pl.s, res)
 	}
+	let returning = [] // プレー後に守備位置へ歩いて戻る野手 {mesh, p, home, until}
 	function cleanupMeshes(pl) {
 		for (let i = 0; i < tmpMeshes.length; i++) U.call("deleteEntity", [tmpMeshes[i]])
 		tmpMeshes = []
-		// 試合の野手メッシュは定位置へ戻す
+		// 試合の野手メッシュは定位置へ走って戻る
 		for (let f = 0; f < pl.fielders.length; f++) {
 			const F = pl.fielders[f]
 			if (F.mesh !== null && F.mesh !== undefined && !F.needMesh) {
-				U.call("setPosition", [F.mesh, F.home[0], F.home[1], F.home[2]])
-				U.call("setEntityRotation", [F.mesh, 0, Math.PI, 0])
+				if (dist2(F.p, F.home) > 0.3) returning.push({ mesh: F.mesh, p: F.p.slice(), home: F.home.slice(), until: U.now() + PC.RETURN_MAX_MS })
 			} else if (F.pid && F.mode === "A") U.call("setPosition", [F.pid, F.home[0], F.home[1], F.home[2]]) // 自動で動かした人間は守備位置へ戻す
 		}
 		if (pl.restoreNpc) Field.placeNpc(false)
@@ -9175,7 +9384,34 @@ const Play = (function () {
 			if (F.needMesh && !F.pid) F.mesh = mkPerson(F.p, F.name || F.pos)
 		}
 	}
+	function tick(t) {
+		if (returning.length === 0) return
+		const sec = 0.05
+		const keep = []
+		for (let i = 0; i < returning.length; i++) {
+			const R = returning[i]
+			const dx = R.home[0] - R.p[0],
+				dz = R.home[2] - R.p[2]
+			const d = Math.sqrt(dx * dx + dz * dz)
+			const done = d < 0.2 || t >= R.until || Pitching.getLive() !== null
+			if (done) {
+				U.call("setPosition", [R.mesh, R.home[0], R.home[1], R.home[2]])
+				U.call("setEntityRotation", [R.mesh, 0, Math.PI, 0])
+				continue
+			}
+			const st = Math.min(d, PC.RETURN_SPEED * sec)
+			R.p = [R.p[0] + (dx / d) * st, R.home[1], R.p[2] + (dz / d) * st]
+			U.call("setPosition", [R.mesh, R.p[0], R.p[1], R.p[2]])
+			if (!R.rot) {
+				R.rot = true
+				U.call("setEntityRotation", [R.mesh, 0, Math.atan2(dx, dz), 0])
+			}
+			keep.push(R)
+		}
+		returning = keep
+	}
 	function abortAll() {
+		returning = []
 		if (cur) {
 			cleanupMeshes(cur)
 			cur.ended = true
@@ -9196,6 +9432,10 @@ const Play = (function () {
 			return ok
 		},
 		ballTick: ballTick,
+		tick: tick,
+		clearReturning: function () {
+			returning = []
+		},
 		humanThrow: humanThrow,
 		onBallLost: onBallLost,
 		abortAll: abortAll,
