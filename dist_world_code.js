@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-16T04:05:29.415Z
+// Built: 2026-12-16T04:10:26.365Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -586,6 +586,8 @@ const CFG = {
 		AIM_DOWN: "ArrowDown",
 		CPU_MODE: "KeyC",
 		LANG: "KeyJ",
+		SIGN_LEFT: "KeyZ", // 捕手のサイン: 左/右
+		SIGN_RIGHT: "KeyN",
 		STEAL: "KeyG", // 走者: 盗塁する
 		NO_STEAL: "KeyV", // 走者: 盗塁しない
 	},
@@ -4709,8 +4711,12 @@ const UI = (function () {
 		]
 		if (role === "fielder" && Match.catcherHuman() === pid)
 			return throwBtns.concat([
-				{ id: "signPitch", icon: "hand", keycode: K.NEXT, description: L(pid, "サイン: 球種を変える", "Sign: change pitch") },
-				{ id: "signLoc", icon: "crosshairs", keycode: K.AIM_UP, description: L(pid, "サイン: コースを変える", "Sign: change location") },
+				{ id: "signPrev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "サイン: 前の球種", "Sign: previous pitch") },
+				{ id: "signNext", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "サイン: 次の球種", "Sign: next pitch") },
+				{ id: "signUp", icon: "arrow-up", keycode: K.AIM_UP, description: L(pid, "サイン: 高めへ", "Sign: aim higher") },
+				{ id: "signDown", icon: "arrow-down", keycode: K.AIM_DOWN, description: L(pid, "サイン: 低めへ", "Sign: aim lower") },
+				{ id: "signLeft", icon: "angles-left", keycode: K.SIGN_LEFT, description: L(pid, "サイン: 左へ（捕手から見て）", "Sign: aim left (catcher's view)") },
+				{ id: "signRight", icon: "angles-right", keycode: K.SIGN_RIGHT, description: L(pid, "サイン: 右へ（捕手から見て）", "Sign: aim right (catcher's view)") },
 				menu,
 				leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)"),
 			])
@@ -5718,8 +5724,7 @@ onPlayerPressedButton = function (playerId, buttonId) {
 		const r = UI.role(playerId)
 		if (buttonId === "swing") Batting.swing(playerId, false)
 		else if (/^throw[1-5]$/.test(buttonId)) Play.humanThrowTo(playerId, Number(buttonId.slice(5)))
-		else if (buttonId === "signPitch") Match.signButton(playerId, "pitch")
-		else if (buttonId === "signLoc") Match.signButton(playerId, "loc")
+		else if (/^sign(Prev|Next|Up|Down|Left|Right)$/.test(buttonId)) Match.signButton(playerId, buttonId.slice(4).toLowerCase())
 		else if (buttonId === "steal") Match.setSteal(playerId, true)
 		else if (buttonId === "nosteal") Match.setSteal(playerId, false)
 		else if (buttonId === "options") UI.openMenu(playerId)
@@ -7324,7 +7329,6 @@ const Match = (function () {
 	// ---------------- 捕手のサイン（投手は必ず従うわけではない） ----------------
 	let sign = null // { key, loc, human, used }
 	let signFollow = false
-	const SIGN_LOCS = ["mid", "in", "out", "high", "low"]
 	function locName(loc, pid) {
 		const ja = { mid: "真ん中", in: "内角", out: "外角", high: "高め", low: "低め" }
 		const en = { mid: "middle", in: "inside", out: "outside", high: "up", low: "down" }
@@ -7347,24 +7351,69 @@ const Match = (function () {
 		}
 		return (pm && pm.rep) || ["straight"]
 	}
+	// サインのコース: u=横(+は捕手から見て右)・w=縦、ゾーン半幅/半高さ単位（±1 がゾーンの縁、それ以上はボール球）
+	const SIGN_MAX = 1.3
+	const SIGN_STEP = 0.25
+	function locUW(loc) {
+		const t = { mid: [0, 0], in: [0.7, 0], out: [-0.7, 0], high: [0, 0.7], low: [0, -0.75] }[loc] || [0, 0]
+		return t
+	}
+	function spotName(sg, pid) {
+		const ax = Math.abs(sg.u) < 0.2 ? "" : sg.u * Field.LX() * -1 > 0 ? "R" : "L" // 捕手から見た左右
+		const ay = Math.abs(sg.w) < 0.2 ? "" : sg.w > 0 ? "U" : "D"
+		const ball = Math.abs(sg.u) > 1 || Math.abs(sg.w) > 1
+		let ja = (ay === "U" ? "高め" : ay === "D" ? "低め" : "") + (ax === "R" ? "右" : ax === "L" ? "左" : "")
+		let en = (ay === "U" ? "up " : ay === "D" ? "down " : "") + (ax === "R" ? "right" : ax === "L" ? "left" : "")
+		if (!ja) {
+			ja = "真ん中"
+			en = "middle"
+		}
+		return L(pid, ja + (ball ? "（ボール球）" : ""), en.trim() + (ball ? " (ball)" : ""))
+	}
 	function signText(pid) {
 		if (!sign) return ""
 		const d = Pitches.get(sign.key)
-		return "🤚 " + L(pid, "サイン: ", "Sign: ") + (d ? Pitches.nameOf(d, pid) : sign.key) + " / " + locName(sign.loc, pid)
+		return "🤚 " + L(pid, "サイン: ", "Sign: ") + (d ? Pitches.nameOf(d, pid) : sign.key) + " / " + spotName(sign, pid)
+	}
+	// サインの狙い位置マーカー（捕手と人間投手にだけ見える）
+	let signMarker = null
+	function updateSignMarker() {
+		const show = sign && active()
+		if (!show) {
+			if (signMarker !== null) U.call("setPosition", [signMarker, 0, -200, 0])
+			return
+		}
+		if (signMarker === null) {
+			signMarker = U.call("attemptCreateMeshEntity", ["Box", { width: 0.2, height: 0.2, depth: 0.02, diffuseColor: [80, 200, 255], emissiveColor: [80, 200, 255], meshOffset: [0, 0, 0], hideDist: 80 }, ""], null)
+			if (signMarker === undefined) signMarker = null
+			if (signMarker === null) return
+			U.call("setTargetedPlayerSettingForEveryone", [signMarker, "canSee", false, true])
+		}
+		const z = Field.zone()
+		U.call("setPosition", [signMarker, z.cx + sign.u * z.halfW, z.cy + sign.w * z.halfH + CFG.MESH_Y_OFFSET, z.z + 0.4])
+		const pm = memberAt(teams[fk()], "P")
+		const who = [catcherHuman(), pm && pm.pid !== null && online(pm.pid) ? pm.pid : null]
+		for (let i = 0; i < who.length; i++) if (who[i]) U.call("setOtherEntitySetting", [who[i], signMarker, "canSee", true])
 	}
 	function showSign() {
 		const pm = memberAt(teams[fk()], "P")
 		if (pm && pm.pid !== null && online(pm.pid)) U.flash(pm.pid, "middleTextUpper", signText(pm.pid), 4000)
 		const c = catcherHuman()
-		if (c) U.flash(c, "middleTextUpper", signText(c) + L(c, "  [→]球種 [↑]コース", "  [→] pitch [↑] spot"), 4000)
+		if (c) U.flash(c, "middleTextUpper", signText(c) + L(c, "  [←→]球種 [↑↓]高さ [Z/N]左右", "  [←→] pitch [↑↓] height [Z/N] side"), 4000)
+		updateSignMarker()
 	}
-	// 人間の捕手がボタンでサインを変える
+	// 人間の捕手がボタンでサインを変える。what: "prev"|"next"（球種）, "up"|"down"|"left"|"right"（コース）
 	function signButton(pid, what) {
 		if (catcherHuman() !== pid) return false
 		const ks = pitcherKeys()
-		if (!sign || !sign.human) sign = { key: ks[0], loc: "mid", human: true }
-		if (what === "pitch") sign.key = ks[(Math.max(0, ks.indexOf(sign.key)) + 1) % ks.length]
-		else sign.loc = SIGN_LOCS[(SIGN_LOCS.indexOf(sign.loc) + 1) % SIGN_LOCS.length]
+		if (!sign || !sign.human) sign = { key: ks[0], u: 0, w: 0, human: true }
+		const i = Math.max(0, ks.indexOf(sign.key))
+		if (what === "next") sign.key = ks[(i + 1) % ks.length]
+		else if (what === "prev") sign.key = ks[(i + ks.length - 1) % ks.length]
+		else if (what === "up") sign.w = U.clamp(sign.w + SIGN_STEP, -SIGN_MAX, SIGN_MAX)
+		else if (what === "down") sign.w = U.clamp(sign.w - SIGN_STEP, -SIGN_MAX, SIGN_MAX)
+		else if (what === "right") sign.u = U.clamp(sign.u + SIGN_STEP * -Field.LX(), -SIGN_MAX, SIGN_MAX)
+		else if (what === "left") sign.u = U.clamp(sign.u - SIGN_STEP * -Field.LX(), -SIGN_MAX, SIGN_MAX)
 		showSign()
 		return true
 	}
@@ -7372,10 +7421,11 @@ const Match = (function () {
 	function ensureSign() {
 		if (sign && sign.human && catcherHuman()) return
 		const ks = pitcherKeys()
-		let loc = U.pick(SIGN_LOCS)
+		let loc = U.pick(["mid", "in", "out", "high", "low"])
 		if (strikes === 2 && Math.random() < 0.5) loc = U.pick(["low", "out"]) // 追い込んだら低め・外の釣り球
 		if (balls === 3) loc = "mid"
-		sign = { key: U.pick(ks), loc: loc, human: false }
+		const uw = locUW(loc)
+		sign = { key: U.pick(ks), u: uw[0], w: uw[1], human: false }
 		showSign()
 	}
 	function cpuPitchDef() {
@@ -7395,13 +7445,9 @@ const Match = (function () {
 		if (!signFollow || !sign) return null
 		const z = Field.zone()
 		const side = batterId ? (Batting.hand(batterId) === "L" ? -1 : 1) : batterSide()
-		const inU = Field.LX() * side * 0.7
-		let u = 0,
-			w = 0
-		if (sign.loc === "in") u = inU
-		else if (sign.loc === "out") u = -inU
-		else if (sign.loc === "high") w = 0.7
-		else if (sign.loc === "low") w = -0.75
+		// CPU 捕手のサインは打者基準（内角=打者側）、人間の捕手は自分で指定した絶対位置
+		let u = sign.human ? sign.u : sign.u * Field.LX() * side
+		let w = sign.w
 		const pm = memberAt(teams[fk()], "P")
 		const sc = U.clamp(0.45 - abilLv(pm, "control") * 0.04, 0.12, 0.6)
 		u += U.rand(-sc, sc)
@@ -7588,7 +7634,10 @@ const Match = (function () {
 	// ---------------- 投球の瞬間 ----------------
 	function onRelease(live) {
 		if (!active() || live.paId !== paSeq || !cur) return
-		if (sign && !sign.human) sign = null // CPU 捕手は次の球でまた出す
+		if (sign && !sign.human) {
+			sign = null // CPU 捕手は次の球でまた出す
+			updateSignMarker()
+		}
 		else if (sign && sign.human) U.after(1800, showSign)
 		const pm = memberAt(teams[fk()], "P")
 		const iron = pm.pid && Profile.hasSkill(pm.pid, "iron") ? 0.8 : 1 // 鉄腕
@@ -8288,6 +8337,9 @@ const Match = (function () {
 		U.call("sendMessage", [pid, "💰 +" + coin + L(pid, "コイン  ", " coins  ") + "⭐ +" + xp + "XP  🔷 +" + ap + L(pid, "能力ポイント（[B]→能力で割り振り）", " ability points ([B] → Abilities)") + "  x" + U.round1(mult), { color: "#7cff6b" }])
 	}
 	function cleanup() {
+		sign = null
+		if (signMarker !== null) U.call("deleteEntity", [signMarker])
+		signMarker = null
 		Play.abortAll()
 		Field.showCatcher(true)
 		Pitching.abort()
@@ -8507,6 +8559,7 @@ const Match = (function () {
 		},
 		knownMeshIds: function () {
 			const out = fielderMeshes.slice()
+			if (signMarker !== null) out.push(signMarker)
 			for (let i = 0; i < 3; i++) if (runnerMeshes[i] !== null) out.push(runnerMeshes[i])
 			if (batterMesh !== null) out.push(batterMesh)
 			return out

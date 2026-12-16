@@ -74,8 +74,12 @@ const UI = (function () {
 		]
 		if (role === "fielder" && Match.catcherHuman() === pid)
 			return throwBtns.concat([
-				{ id: "signPitch", icon: "hand", keycode: K.NEXT, description: L(pid, "サイン: 球種を変える", "Sign: change pitch") },
-				{ id: "signLoc", icon: "crosshairs", keycode: K.AIM_UP, description: L(pid, "サイン: コースを変える", "Sign: change location") },
+				{ id: "signPrev", icon: "arrow-left", keycode: K.PREV, description: L(pid, "サイン: 前の球種", "Sign: previous pitch") },
+				{ id: "signNext", icon: "arrow-right", keycode: K.NEXT, description: L(pid, "サイン: 次の球種", "Sign: next pitch") },
+				{ id: "signUp", icon: "arrow-up", keycode: K.AIM_UP, description: L(pid, "サイン: 高めへ", "Sign: aim higher") },
+				{ id: "signDown", icon: "arrow-down", keycode: K.AIM_DOWN, description: L(pid, "サイン: 低めへ", "Sign: aim lower") },
+				{ id: "signLeft", icon: "angles-left", keycode: K.SIGN_LEFT, description: L(pid, "サイン: 左へ（捕手から見て）", "Sign: aim left (catcher's view)") },
+				{ id: "signRight", icon: "angles-right", keycode: K.SIGN_RIGHT, description: L(pid, "サイン: 右へ（捕手から見て）", "Sign: aim right (catcher's view)") },
 				menu,
 				leave("チームを抜ける（NPCが交代）", "Leave team (an NPC takes over)"),
 			])

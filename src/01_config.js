@@ -308,6 +308,8 @@ const CFG = {
 		AIM_DOWN: "ArrowDown",
 		CPU_MODE: "KeyC",
 		LANG: "KeyJ",
+		SIGN_LEFT: "KeyZ", // 捕手のサイン: 左/右
+		SIGN_RIGHT: "KeyN",
 		STEAL: "KeyG", // 走者: 盗塁する
 		NO_STEAL: "KeyV", // 走者: 盗塁しない
 	},
