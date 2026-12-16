@@ -1,6 +1,6 @@
 // =====================================================================
 // Bloxd Baseball — World Code (自動生成ファイル。編集は src/ で行い node build.js)
-// Built: 2026-12-14T08:54:23.491Z
+// Built: 2026-12-16T04:05:29.415Z
 // Files: 00_utils.js, 01_config.js, 02_field.js, 03_ball.js, 04_pitches.js, 05_pitching.js, 06_batting.js, 07_profile.js, 08_game.js, 09_ui.js, 10_main.js, 11_minigames.js, 12_match.js, 13_bats.js, 14_play.js
 // 使い方: Bloxd.io のワールドで F8 → World Code に全文を貼り付けて保存
 // =====================================================================
@@ -438,6 +438,10 @@ const CFG = {
 		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
 		CAMERA: "fixed",
 		AIM_MODE: "cursor", // "cursor"=マウスカーソルにミートカーソルが付いてくる / "camera"=視点を動かして狙う
+		HINT: true, // 球の到達点をうっすら示す（軽いヒント）
+		HINT_FROM: 0.4, // 球が飛んでいる時間の何割を過ぎたら出すか
+		HINT_ERR: 0.22, // ヒントのずれ(m)。大きいほど「だいたいこの辺」
+		HINT_SIZE: 0.34, // ヒント枠の大きさ(m)
 		NUDGE_STEP: 0.06, // 矢印キー1回でカーソルが動く距離(m)
 		BOX_OFFSET_X: 0.95, // ホームベース中心から打者の立ち位置までの横距離
 		CAM_BACK: 3.2, // カメラ: ホームベースの何m後ろ
@@ -2906,28 +2910,60 @@ const Batting = (function () {
 		nudgeOff = [U.clamp(nudgeOff[0] + dx * st, -0.6, 0.6), U.clamp(nudgeOff[1] + dy * st, -0.6, 0.6)]
 		updateCursor()
 	}
+	// ---------------- 到達点ヒント（だいたいこの辺に来る、の目安） ----------------
+	let hintIds = []
+	let hintFor = null
+	let hintOff = [0, 0]
+	function createHint() {
+		deleteHint()
+		const T = 0.02,
+			S = C.HINT_SIZE,
+			col = [120, 200, 255]
+		hintIds = [mk(S, T, T, col), mk(S, T, T, col), mk(T, S, T, col), mk(T, S, T, col)]
+		hideHint()
+	}
+	function deleteHint() {
+		for (let i = 0; i < hintIds.length; i++) if (hintIds[i] !== null) U.call("deleteEntity", [hintIds[i]])
+		hintIds = []
+		hintFor = null
+	}
+	function hideHint() {
+		for (let i = 0; i < hintIds.length; i++) if (hintIds[i] !== null) U.call("setPosition", [hintIds[i], 0, -200, 0])
+	}
+	function updateHint() {
+		if (!C.HINT || !hintIds.length) return
+		const live = Pitching.getLive()
+		if (!live || live.batterId !== batter || live.swung || live.resolved) {
+			if (hintFor) {
+				hintFor = null
+				hideHint()
+			}
+			return
+		}
+		const p = (U.now() - live.releaseAt) / Math.max(1, live.arriveAt - live.releaseAt)
+		if (p < C.HINT_FROM) return
+		if (hintFor !== live) {
+			hintFor = live
+			hintOff = [U.rand(-1, 1) * C.HINT_ERR, U.rand(-1, 1) * C.HINT_ERR] // 球ごとに一度だけずらす（毎tick揺らさない）
+		}
+		const a = live.traj.arrive
+		const x = a[0] + hintOff[0],
+			y = a[1] + hintOff[1],
+			z = a[2] - 0.05,
+			h = C.HINT_SIZE / 2
+		const off = [[0, h], [0, -h], [-h, 0], [h, 0]]
+		for (let i = 0; i < hintIds.length; i++) if (hintIds[i] !== null) U.call("setPosition", [hintIds[i], x + off[i][0], y + off[i][1] + CFG.MESH_Y_OFFSET, z])
+	}
 	function updateCursor() {
 		if (batter === null || !Field.isReady()) return
 		const z = Field.zone()
 		const f = U.call("getPlayerFacingInfo", [batter], null)
 		if (f && f.dir && C.CAMERA === "fixed" && C.AIM_MODE === "cursor") {
-			// マウスカーソルの下の点を向く（playerFacing:"cursor"）。カメラ→その点の線がゾーン面と交わる所＝カーソル位置
+			// マウスカーソルの下の点を向く（playerFacing:"cursor"）。固定カメラ位置から視線方向の線を引き、ゾーン面との交点＝カーソル位置
+			// （camPos が頭の位置でも、方向だけを使うのでズレない）
 			const cam = Field.batterCamera(side(batter))
-			let o = f.camPos
-			if (!o) {
-				const pp = U.call("getPosition", [batter], null)
-				o = pp ? [pp[0], pp[1] + 1.6, pp[2]] : cam
-			}
 			const d = f.dir
-			let P
-			if (U.dist(o, cam) < 0.8) P = [o[0] + d[0] * 60, o[1] + d[1] * 60, o[2] + d[2] * 60]
-			else {
-				// 頭から見た方向 → 地面(または遠く)に当たる点を推定
-				let s = 120
-				const gt = Field.groundTop()
-				if (d[1] < -0.01) s = Math.min(s, (gt - o[1]) / d[1])
-				P = [o[0] + d[0] * s, o[1] + d[1] * s, o[2] + d[2] * s]
-			}
+			const P = [cam[0] + d[0] * 60, cam[1] + d[1] * 60, cam[2] + d[2] * 60]
 			const dz = P[2] - cam[2]
 			if (dz > 0.5) {
 				const k = (z.z - cam[2]) / dz
@@ -2989,6 +3025,7 @@ const Batting = (function () {
 			mt = Field.moundTop()
 		U.call("setCameraDirection", [pid, [mt[0] - st[0], 0, mt[2] - st[2]]])
 		createCursor()
+		createHint()
 		updateCursor()
 		Bats.givePlayer(pid, side(pid))
 		Field.hideCatcherForView(true)
@@ -2999,6 +3036,7 @@ const Batting = (function () {
 		Bats.takePlayer(pid)
 		Field.hideCatcherForView(false)
 		deleteCursor()
+		deleteHint()
 		camFor = pid
 		resetCamera(pid)
 		U.call("setClientOptionToDefault", [pid, "speedMultiplier"])
@@ -3353,6 +3391,7 @@ const Batting = (function () {
 		if (batter === null) return
 		enforceStand()
 		updateCursor()
+		updateHint()
 	}
 
 	return {

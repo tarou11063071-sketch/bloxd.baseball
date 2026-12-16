@@ -160,6 +160,10 @@ const CFG = {
 		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
 		CAMERA: "fixed",
 		AIM_MODE: "cursor", // "cursor"=マウスカーソルにミートカーソルが付いてくる / "camera"=視点を動かして狙う
+		HINT: true, // 球の到達点をうっすら示す（軽いヒント）
+		HINT_FROM: 0.4, // 球が飛んでいる時間の何割を過ぎたら出すか
+		HINT_ERR: 0.22, // ヒントのずれ(m)。大きいほど「だいたいこの辺」
+		HINT_SIZE: 0.34, // ヒント枠の大きさ(m)
 		NUDGE_STEP: 0.06, // 矢印キー1回でカーソルが動く距離(m)
 		BOX_OFFSET_X: 0.95, // ホームベース中心から打者の立ち位置までの横距離
 		CAM_BACK: 3.2, // カメラ: ホームベースの何m後ろ
