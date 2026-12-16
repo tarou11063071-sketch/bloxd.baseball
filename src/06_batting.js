@@ -152,19 +152,54 @@ const Batting = (function () {
 		const off = [[0, h], [0, -h], [-h, 0], [h, 0]]
 		for (let i = 0; i < hintIds.length; i++) if (hintIds[i] !== null) U.call("setPosition", [hintIds[i], x + off[i][0], y + off[i][1] + CFG.MESH_Y_OFFSET, z])
 	}
+	// ---------------- 見えない壁（マウスの指す点を壁面に当てるため） ----------------
+	let wallBlocks = [] // 置いたブロック座標
+	let wallZ = null
+	function buildAimWall() {
+		removeAimWall()
+		if (C.AIM_MODE !== "cursor" || C.CAMERA !== "fixed" || !C.AIM_WALL) return
+		const z = Field.zone()
+		const kz = Math.ceil(z.z + 0.01)
+		const m = C.AIM_WALL_MARGIN
+		const x0 = Math.floor(z.left - m),
+			x1 = Math.floor(z.right + m),
+			y0 = Math.floor(Field.groundTop()),
+			y1 = Math.floor(z.top + m)
+		for (let x = x0; x <= x1; x++)
+			for (let y = y0; y <= y1; y++) {
+				const cur = U.call("getBlock", [x, y, kz], null)
+				if (cur !== "Air") continue // 何かあるところには置かない
+				U.call("setBlock", [x, y, kz, "Invisible Solid"])
+				wallBlocks.push([x, y, kz])
+			}
+		wallZ = kz
+	}
+	function removeAimWall() {
+		for (let i = 0; i < wallBlocks.length; i++) U.call("setBlock", [wallBlocks[i][0], wallBlocks[i][1], wallBlocks[i][2], "Air"])
+		wallBlocks = []
+		wallZ = null
+	}
 	function updateCursor() {
 		if (batter === null || !Field.isReady()) return
+		if (wallZ === null && !Play.active() && Pitching.getLive()) buildAimWall() // 次の投球で壁を作り直す
 		const z = Field.zone()
 		const f = U.call("getPlayerFacingInfo", [batter], null)
 		if (f && f.dir && C.CAMERA === "fixed" && C.AIM_MODE === "cursor") {
-			// マウスカーソルの下の点を向く（playerFacing:"cursor"）。固定カメラ位置から視線方向の線を引き、ゾーン面との交点＝カーソル位置
-			// （camPos が頭の位置でも、方向だけを使うのでズレない）
+			// マウスカーソルの下の点を向く（playerFacing:"cursor"）。dir は「視点→マウスの下で当たった点」の方向。
+			// ゾーンの後ろに見えない壁（aimWall）を置いてあるので、当たった点は必ず壁の面にある
+			// → 視点＋dir で壁面の点 P が分かる → 固定カメラ→P の線がゾーン面と交わる所がカーソル
 			const cam = Field.batterCamera(side(batter))
+			let o = f.camPos
+			if (!o) {
+				const pp = U.call("getPosition", [batter], null)
+				o = pp ? [pp[0], pp[1] + 1.6, pp[2]] : cam
+			}
 			const d = f.dir
-			const P = [cam[0] + d[0] * 60, cam[1] + d[1] * 60, cam[2] + d[2] * 60]
-			const dz = P[2] - cam[2]
-			if (dz > 0.5) {
-				const k = (z.z - cam[2]) / dz
+			const wz = wallZ !== null ? wallZ : z.z
+			if (d[2] > 0.02) {
+				const sD = (wz - o[2]) / d[2]
+				const P = [o[0] + d[0] * sD, o[1] + d[1] * sD, wz]
+				const k = (z.z - cam[2]) / (P[2] - cam[2])
 				lastAim = [cam[0] + (P[0] - cam[0]) * k, cam[1] + (P[1] - cam[1]) * k]
 			}
 		} else if (f && f.dir && f.dir[2] > 0.05) {
@@ -223,6 +258,7 @@ const Batting = (function () {
 			mt = Field.moundTop()
 		U.call("setCameraDirection", [pid, [mt[0] - st[0], 0, mt[2] - st[2]]])
 		createCursor()
+		buildAimWall()
 		createHint()
 		updateCursor()
 		Bats.givePlayer(pid, side(pid))
@@ -235,6 +271,7 @@ const Batting = (function () {
 		Field.hideCatcherForView(false)
 		deleteCursor()
 		deleteHint()
+		removeAimWall()
 		camFor = pid
 		resetCamera(pid)
 		U.call("setClientOptionToDefault", [pid, "speedMultiplier"])
@@ -301,6 +338,7 @@ const Batting = (function () {
 		const pid = live.batterId
 		const def = live.def
 		Balls.setPhase(rec, "batted")
+		removeAimWall() // 走り出す打者のじゃまにならないよう壁は片付ける
 		// 当たった位置（早いほど前でとらえる）
 		const a = live.traj.arrive.slice()
 		const ballSpeed = live.traj.dist / live.traj.T

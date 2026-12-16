@@ -160,6 +160,8 @@ const CFG = {
 		// "fixed" = gameCamera 固定＋マウスで少し視点移動 / "firstPerson" = 1人称（カメラが動かない環境向け）
 		CAMERA: "fixed",
 		AIM_MODE: "cursor", // "cursor"=マウスカーソルにミートカーソルが付いてくる / "camera"=視点を動かして狙う
+		AIM_WALL: true, // ゾーンの後ろに見えない壁を置き、マウスの指す点を確実に壁面に当てる（打席中だけ）
+		AIM_WALL_MARGIN: 2.5, // 壁をゾーンの外へ広げる量(m)
 		HINT: true, // 球の到達点をうっすら示す（軽いヒント）
 		HINT_FROM: 0.4, // 球が飛んでいる時間の何割を過ぎたら出すか
 		HINT_ERR: 0.22, // ヒントのずれ(m)。大きいほど「だいたいこの辺」
